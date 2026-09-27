@@ -1,7 +1,7 @@
 import os
 from typing import List
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from pydantic import Field
+from pydantic import Field, field_validator
 
 
 class Settings(BaseSettings):
@@ -29,6 +29,13 @@ class Settings(BaseSettings):
     # Moteurs IA (SD AI Gateway)
     gemini_api_key: str = Field(default="")
     gemini_model: str = Field(default="gemini-3.8-flash")
+
+    @field_validator("gemini_model", mode="before")
+    @classmethod
+    def ensure_gemini_3_8(cls, v: str) -> str:
+        if not v or "3.6" in str(v):
+            return "gemini-3.8-flash"
+        return str(v)
     openai_api_key: str = Field(default="")
     anthropic_api_key: str = Field(default="")
     xai_api_key: str = Field(default="")

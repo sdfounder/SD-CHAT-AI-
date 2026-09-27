@@ -179,7 +179,12 @@ class SyncService extends ChangeNotifier {
 
       _isBackendAvailable = true;
       if (health.containsKey('ai_model')) {
-        activeModelName = health['ai_model'] as String?;
+        final raw = health['ai_model'] as String?;
+        if (raw != null && raw.contains('3.6')) {
+          activeModelName = 'gemini-3.8-flash';
+        } else {
+          activeModelName = raw;
+        }
       }
 
       // 2. Traiter la file de mutations locales (Outbox)
