@@ -16,6 +16,21 @@ class ModelsCatalog:
         # ================================================================
         # GOOGLE GEMINI (API Directe)
         # ================================================================
+        "gemini-3.8-flash": {
+            "model_id": "gemini-3.8-flash",
+            "display_name": "Gemini 3.8 Flash",
+            "provider": "gemini",
+            "min_plan": "free",
+            "is_active": True,
+            "status": "Disponible",
+            "supports_streaming": True,
+            "supports_attachments": True,
+            "context_window_tokens": 1048576,
+            "cost_input_per_million": 0.075,
+            "cost_output_per_million": 0.30,
+            "description": "Modèle SD officiel Gemini 3.8 Flash ultra-rapide et haute précision pour le chat.",
+            "verified_at": "2026-09-26T00:00:00Z",
+        },
         "gemini-3.6-flash": {
             "model_id": "gemini-3.6-flash",
             "display_name": "Gemini 3.6 Flash",
@@ -374,8 +389,10 @@ class ModelsCatalog:
 
     # Table de mappage des alias courants vers les identifiants officiels
     ALIASES: Dict[str, str] = {
+        "gemini-3.8": "gemini-3.8-flash",
+        "gemini-3.8-flash": "gemini-3.8-flash",
         "gemini-3.6": "gemini-3.6-flash",
-        "gemini": "gemini-3.6-flash",
+        "gemini": "gemini-3.8-flash",
         "gpt-4": "gpt-4o",
         "gpt4": "gpt-4o",
         "gpt-4o": "gpt-4o",
@@ -397,7 +414,7 @@ class ModelsCatalog:
     def resolve_model_id(cls, raw_id: Optional[str]) -> str:
         """Résout un identifiant brut ou alias vers son identifiant officiel canonique."""
         if not raw_id:
-            return "gemini-3.6-flash"
+            return "gemini-3.8-flash"
         normalized = raw_id.strip().lower()
         if normalized in cls.CATALOG:
             return normalized

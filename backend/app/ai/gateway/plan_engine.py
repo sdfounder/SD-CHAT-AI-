@@ -40,7 +40,7 @@ class PlanEngine:
             "max_attachment_size_mb": 10,
             "supports_memory": False,
             "can_select_model": False,
-            "default_model": "gemini-3.6-flash",
+            "default_model": "gemini-3.8-flash",
             "fair_use_daily_cap": 5,
             "price_gnf": 0,
         },
@@ -51,7 +51,7 @@ class PlanEngine:
             "max_attachment_size_mb": 15,
             "supports_memory": True,
             "can_select_model": False,
-            "default_model": "gemini-3.6-flash",
+            "default_model": "gemini-3.8-flash",
             "fair_use_daily_cap": 10,
             "price_gnf": 10000,
         },
@@ -62,7 +62,7 @@ class PlanEngine:
             "max_attachment_size_mb": 25,
             "supports_memory": True,
             "can_select_model": True,
-            "default_model": "gemini-3.6-flash",
+            "default_model": "gemini-3.8-flash",
             "fair_use_daily_cap": 25,
             "price_gnf": 50000,
         },
@@ -73,7 +73,7 @@ class PlanEngine:
             "max_attachment_size_mb": 50,
             "supports_memory": True,
             "can_select_model": True,
-            "default_model": "gemini-3.6-flash",
+            "default_model": "gemini-3.8-flash",
             "fair_use_daily_cap": 200,
             "price_gnf": 250000,
         },
@@ -144,7 +144,7 @@ class PlanEngine:
                 requested_model, norm_plan
             )
 
-        return cls.get_plan_limits(norm_plan).get("default_model", "gemini-3.6-flash")
+        return cls.get_plan_limits(norm_plan).get("default_model", "gemini-3.8-flash")
 
     @classmethod
     def get_allowed_models_list(cls, user_plan: str) -> List[Dict[str, Any]]:

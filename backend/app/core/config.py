@@ -28,7 +28,7 @@ class Settings(BaseSettings):
 
     # Moteurs IA (SD AI Gateway)
     gemini_api_key: str = Field(default="")
-    gemini_model: str = Field(default="gemini-3.6-flash")
+    gemini_model: str = Field(default="gemini-3.8-flash")
     openai_api_key: str = Field(default="")
     anthropic_api_key: str = Field(default="")
     xai_api_key: str = Field(default="")

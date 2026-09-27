@@ -9,6 +9,7 @@ import '../../../shared/models/user_quota.dart';
 import '../../chat/widgets/quota_dialog.dart';
 import '../../premium/screens/premium_screen.dart';
 import '../../settings/screens/settings_screen.dart';
+import '../../../shared/widgets/sd_chat_logo_widget.dart';
 
 class ConversationsDrawer extends StatefulWidget {
   final String? activeConversationId;
@@ -227,6 +228,26 @@ class _ConversationsDrawerState extends State<ConversationsDrawer> {
       child: SafeArea(
         child: Column(
           children: [
+            // En-tête officiel SD CHAT AI
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
+              child: Row(
+                children: [
+                  const SDChatLogo(size: 26, withGlow: true),
+                  const SizedBox(width: 10),
+                  const Text(
+                    'SD CHAT AI',
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                      color: SDChatColors.textPrimary,
+                      letterSpacing: -0.3,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+
             // Bouton "+ Nouveau Chat"
             Padding(
               padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
@@ -783,15 +804,22 @@ class _ConversationsDrawerState extends State<ConversationsDrawer> {
             ),
             const Padding(
               padding: EdgeInsets.only(bottom: 8, top: 2),
-              child: Text(
-                'SD — Build the Future with AI • Sekou Diaby',
-                style: TextStyle(
-                  color: SDChatColors.textDisabled,
-                  fontSize: 10.5,
-                  fontWeight: FontWeight.w500,
-                  letterSpacing: 0.2,
-                ),
-                textAlign: TextAlign.center,
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  SDChatLogo(size: 13),
+                  SizedBox(width: 6),
+                  Text(
+                    'SD — Build the Future with AI • Sekou Diaby',
+                    style: TextStyle(
+                      color: SDChatColors.textDisabled,
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w500,
+                      letterSpacing: 0.2,
+                    ),
+                    textAlign: TextAlign.center,
+                  ),
+                ],
               ),
             ),
           ],

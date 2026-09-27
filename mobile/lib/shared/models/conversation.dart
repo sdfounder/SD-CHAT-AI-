@@ -30,7 +30,7 @@ class Conversation {
       id: json['id'] as String,
       userId: json['user_id'] as String? ?? '',
       title: json['title'] as String? ?? 'Nouvelle conversation',
-      model: json['model'] as String? ?? 'gemini-3.6-flash',
+      model: json['model'] as String? ?? 'gemini-3.8-flash',
       systemPrompt: json['system_prompt'] as String?,
       isArchived: json['is_archived'] as bool? ?? false,
       isPinned: json['is_pinned'] as bool? ?? false,

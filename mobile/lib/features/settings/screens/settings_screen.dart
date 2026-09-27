@@ -14,6 +14,7 @@ import 'account_settings_screen.dart';
 import 'data_control_screen.dart';
 import 'terms_of_service_screen.dart';
 import 'help_feedback_screen.dart';
+import '../../../shared/widgets/sd_chat_logo_widget.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -403,10 +404,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
               const SizedBox(height: 24),
 
-              // Mention officielle obligatoire du créateur et de l'écosystème
+              // Mention officielle obligatoire du créateur et de l'écosystème avec Logo
               Center(
                 child: Column(
                   children: [
+                    const SDChatLogo(size: 34, withGlow: true),
+                    const SizedBox(height: 12),
                     Text(
                       'SD — Build the Future with AI',
                       style: TextStyle(

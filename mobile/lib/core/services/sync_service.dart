@@ -67,14 +67,14 @@ class SyncService extends ChangeNotifier {
   Future<bool> checkRealInternet() async {
     try {
       // Test TCP direct vers DNS public mondial (Google 8.8.8.8 / port 53)
-      final socket = await Socket.connect('8.8.8.8', 53, timeout: const Duration(seconds: 2));
+      final socket = await Socket.connect('8.8.8.8', 53, timeout: const Duration(milliseconds: 1500));
       socket.destroy();
       _isInternetAvailable = true;
       return true;
     } catch (_) {
       try {
         final result = await InternetAddress.lookup('google.com')
-            .timeout(const Duration(seconds: 2));
+            .timeout(const Duration(milliseconds: 1500));
         final hasNet = result.isNotEmpty && result[0].rawAddress.isNotEmpty;
         _isInternetAvailable = hasNet;
         return hasNet;

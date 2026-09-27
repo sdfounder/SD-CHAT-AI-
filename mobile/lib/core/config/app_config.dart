@@ -24,5 +24,5 @@ class AppConfig {
   );
 
   // Modèle IA de référence V1 géré côté backend
-  static const String defaultModel = 'gemini-3.6-flash';
+  static const String defaultModel = 'gemini-3.8-flash';
 }

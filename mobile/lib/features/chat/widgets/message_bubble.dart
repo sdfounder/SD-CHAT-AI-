@@ -8,6 +8,7 @@ import '../../../core/services/sync_service.dart';
 import '../../../core/services/settings_service.dart';
 import '../../../shared/models/chat_message.dart';
 import 'attachment_view.dart';
+import '../../../shared/widgets/sd_chat_logo_widget.dart';
 
 class MessageBubble extends StatefulWidget {
   final ChatMessage message;
@@ -217,7 +218,7 @@ class _MessageBubbleState extends State<MessageBubble> {
           Row(
             children: [
               Container(
-                padding: const EdgeInsets.all(6),
+                padding: const EdgeInsets.all(5),
                 decoration: BoxDecoration(
                   color: SDChatColors.surfaceHighlight,
                   shape: BoxShape.circle,
@@ -233,10 +234,9 @@ class _MessageBubbleState extends State<MessageBubble> {
                     ),
                   ],
                 ),
-                child: const Icon(
-                  Icons.auto_awesome,
-                  size: 13,
-                  color: SDChatColors.primary,
+                child: const SDChatLogo(
+                  size: 15,
+                  withGlow: false,
                 ),
               ),
               const SizedBox(width: 10),

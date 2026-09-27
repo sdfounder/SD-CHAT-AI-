@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../../core/theme/sd_chat_colors.dart';
+import '../../../shared/widgets/sd_chat_logo_widget.dart';
 
 class EmptyChatHero extends StatefulWidget {
   final ValueChanged<String> onSelectPrompt;
@@ -61,10 +62,9 @@ class _EmptyChatHeroState extends State<EmptyChatHero> with SingleTickerProvider
                     ],
                   ),
                   child: const Center(
-                    child: Icon(
-                      Icons.auto_awesome,
-                      size: 30,
-                      color: SDChatColors.primary,
+                    child: SDChatLogo(
+                      size: 40,
+                      withGlow: false,
                     ),
                   ),
                 );

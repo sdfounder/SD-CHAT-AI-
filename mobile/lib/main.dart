@@ -8,6 +8,7 @@ import 'core/services/settings_service.dart';
 import 'features/chat/screens/chat_screen.dart';
 import 'features/auth/screens/login_screen.dart';
 import 'features/onboarding/screens/onboarding_screen.dart';
+import 'shared/widgets/sd_chat_logo_widget.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -62,15 +63,7 @@ class SDChatApp extends StatelessWidget {
             animation: Listenable.merge([auth, onboarding]),
             builder: (context, _) {
           if (!auth.isInitialized || !onboarding.isInitialized) {
-            return const Scaffold(
-              backgroundColor: SDChatColors.background,
-              body: Center(
-                child: CircularProgressIndicator(
-                  strokeWidth: 2,
-                  color: SDChatColors.primary,
-                ),
-              ),
-            );
+            return const SDChatSplashScreen();
           }
 
           // 1. Premier lancement sur cet appareil : Onboarding Premium

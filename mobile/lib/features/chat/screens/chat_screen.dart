@@ -16,6 +16,7 @@ import '../widgets/empty_chat_hero.dart';
 import '../widgets/quota_dialog.dart';
 import '../../conversations/widgets/conversations_drawer.dart';
 import '../../premium/screens/premium_screen.dart';
+import '../../../shared/widgets/sd_chat_logo_widget.dart';
 
 class ChatScreen extends StatefulWidget {
   const ChatScreen({super.key});
@@ -376,6 +377,7 @@ class _ChatScreenState extends State<ChatScreen> {
     if (model.contains('o3-mini')) return 'o3-mini';
     if (model.contains('grok-2')) return 'Grok-2';
     if (model.contains('deepseek')) return 'DeepSeek';
+    if (model.contains('gemini-3.8-flash') || model.contains('gemini-3.8')) return 'Gemini 3.8';
     if (model.contains('gemini-1.5-pro')) return 'Gemini Pro';
     if (model.contains('gemini-3.6-flash')) return 'Gemini 3.6';
     if (model.contains('gemini-2.5-flash')) return 'Gemini 2.5';
@@ -549,6 +551,13 @@ class _ChatScreenState extends State<ChatScreen> {
                     ),
                     _buildModelOptionTile(
                       ctx,
+                      modelId: 'gemini-3.8-flash',
+                      displayName: 'Gemini 3.8 Flash',
+                      providerName: 'Google DeepMind • Modèle Officiel SD Rapide',
+                      icon: Icons.bolt_rounded,
+                    ),
+                    _buildModelOptionTile(
+                      ctx,
                       modelId: 'gemini-3.6-flash',
                       displayName: 'Gemini 3.6 Flash',
                       providerName: 'Google DeepMind • Vitesse & Raisonnement',
@@ -697,29 +706,34 @@ class _ChatScreenState extends State<ChatScreen> {
             _scaffoldKey.currentState?.openDrawer();
           },
         ),
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
+        title: Row(
           children: [
-            Text(
-              title,
-              style: const TextStyle(
-                fontSize: 15.5,
-                fontWeight: FontWeight.w700,
-                color: SDChatColors.textPrimary,
-                letterSpacing: -0.2,
-              ),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-            InkWell(
-              onTap: () {
-                HapticFeedback.selectionClick();
-                SyncService.instance.syncAll(force: true);
-                _checkBackendConnection();
-              },
-              borderRadius: BorderRadius.circular(4),
-              child: AnimatedBuilder(
+            const SDChatLogo(size: 26),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    title,
+                    style: const TextStyle(
+                      fontSize: 15.5,
+                      fontWeight: FontWeight.w700,
+                      color: SDChatColors.textPrimary,
+                      letterSpacing: -0.2,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  InkWell(
+                    onTap: () {
+                      HapticFeedback.selectionClick();
+                      SyncService.instance.syncAll(force: true);
+                      _checkBackendConnection();
+                    },
+                    borderRadius: BorderRadius.circular(4),
+                    child: AnimatedBuilder(
                 animation: SyncService.instance,
                 builder: (context, _) {
                   final sync = SyncService.instance;
@@ -781,14 +795,18 @@ class _ChatScreenState extends State<ChatScreen> {
                           ),
                         ),
                       const SizedBox(width: 5),
-                      Text(
-                        statusText,
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: (status == SyncState.serverUnavailable || status == SyncState.offline)
-                              ? indicatorColor
-                              : SDChatColors.textMuted,
-                          fontWeight: FontWeight.w500,
+                      Flexible(
+                        child: Text(
+                          statusText,
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: (status == SyncState.serverUnavailable || status == SyncState.offline)
+                                ? indicatorColor
+                                : SDChatColors.textMuted,
+                            fontWeight: FontWeight.w500,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                         ),
                       ),
                     ],
@@ -798,6 +816,9 @@ class _ChatScreenState extends State<ChatScreen> {
             ),
           ],
         ),
+      ),
+    ],
+  ),
         actions: [
           // Sélecteur de Modèle IA (SD AI Gateway)
           Padding(

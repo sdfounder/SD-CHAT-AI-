@@ -36,11 +36,12 @@ class QuotaDialog extends StatelessWidget {
           width: 1.2,
         ),
       ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+      child: SingleChildScrollView(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             // Header Plan
             Row(
@@ -66,6 +67,8 @@ class QuotaDialog extends StatelessWidget {
                     children: [
                       Text(
                         isPremium ? 'Plan Premium Actif' : 'Plan Gratuit (Free)',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
                           color: SDChatColors.textPrimary,
                           fontSize: 17,
@@ -77,6 +80,8 @@ class QuotaDialog extends StatelessWidget {
                         isPremium
                             ? 'Accès étendu & prioritaire'
                             : 'Quotas journaliers standards',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
                           color: SDChatColors.textMuted,
                           fontSize: 12,
@@ -152,17 +157,21 @@ class QuotaDialog extends StatelessWidget {
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
-                  children: const [
+                  children: [
                     Row(
                       children: [
-                        Icon(Icons.star_rounded, color: SDChatColors.primary, size: 16),
-                        SizedBox(width: 6),
-                        Text(
-                          'Passez à SD CHAT AI Premium',
-                          style: TextStyle(
-                            color: SDChatColors.primary,
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
+                        const Icon(Icons.star_rounded, color: SDChatColors.primary, size: 16),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            'Passez à SD CHAT AI Premium',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: SDChatColors.primary,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                            ),
                           ),
                         ),
                       ],
@@ -197,9 +206,12 @@ class QuotaDialog extends StatelessWidget {
                       padding: const EdgeInsets.symmetric(vertical: 13),
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                     ),
-                    child: const Text(
-                      'Fermer',
-                      style: TextStyle(fontWeight: FontWeight.w500),
+                    child: const FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        'Fermer',
+                        style: TextStyle(fontWeight: FontWeight.w500),
+                      ),
                     ),
                   ),
                 ),
@@ -234,9 +246,12 @@ class QuotaDialog extends StatelessWidget {
                           elevation: 0,
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                         ),
-                        child: const Text(
-                          'Passer Premium',
-                          style: TextStyle(fontWeight: FontWeight.w700),
+                        child: const FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            'Passer Premium',
+                            style: TextStyle(fontWeight: FontWeight.w700),
+                          ),
                         ),
                       ),
                     ),
@@ -247,7 +262,8 @@ class QuotaDialog extends StatelessWidget {
           ],
         ),
       ),
-    );
+    ),
+  );
   }
 
   Widget _buildUsageSection({
@@ -267,15 +283,19 @@ class QuotaDialog extends StatelessWidget {
           children: [
             Icon(icon, size: 15, color: SDChatColors.textSecondary),
             const SizedBox(width: 6),
-            Text(
-              title,
-              style: const TextStyle(
-                color: SDChatColors.textPrimary,
-                fontSize: 13,
-                fontWeight: FontWeight.w500,
+            Expanded(
+              child: Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: SDChatColors.textPrimary,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w500,
+                ),
               ),
             ),
-            const Spacer(),
+            const SizedBox(width: 8),
             Text(
               '$used / $limit',
               style: TextStyle(

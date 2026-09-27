@@ -17,7 +17,7 @@ class GeminiProvider(BaseLLMProvider):
     Prend en charge le streaming temps réel, la résilience, et les métadonnées de consommation.
     """
 
-    FALLBACK_MODELS = ["gemini-3.6-flash", "gemini-flash-latest", "gemini-2.5-flash"]
+    FALLBACK_MODELS = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-flash-latest", "gemini-2.5-flash"]
 
     def __init__(
         self,
@@ -25,7 +25,7 @@ class GeminiProvider(BaseLLMProvider):
         model: Optional[str] = None,
     ):
         self._api_key = api_key or settings.gemini_api_key
-        self._model = model or settings.gemini_model or "gemini-3.6-flash"
+        self._model = model or settings.gemini_model or "gemini-3.8-flash"
 
     @property
     def provider_name(self) -> str:
@@ -50,18 +50,29 @@ class GeminiProvider(BaseLLMProvider):
         temperature: float = 0.7,
         max_tokens: int = 4096,
     ) -> Dict[str, Any]:
-        contents = []
+        # Normaliser les messages en fusionnant les rôles consécutifs identiques
+        merged_turns: List[Dict[str, Any]] = []
         for m in messages:
             role = "user" if m.get("role") == "user" else "model"
-            content = m.get("content", "")
-            if content:
-                contents.append({
+            content = (m.get("content") or "").strip()
+            if not content:
+                continue
+            if merged_turns and merged_turns[-1]["role"] == role:
+                merged_turns[-1]["parts"].append({"text": content})
+            else:
+                merged_turns.append({
                     "role": role,
                     "parts": [{"text": content}]
                 })
 
+        if merged_turns and merged_turns[0]["role"] != "user":
+            merged_turns.insert(0, {"role": "user", "parts": [{"text": "Bonjour"}]})
+
+        if not merged_turns:
+            merged_turns.append({"role": "user", "parts": [{"text": "Bonjour"}]})
+
         payload: Dict[str, Any] = {
-            "contents": contents,
+            "contents": merged_turns,
             "generationConfig": {
                 "temperature": temperature,
                 "maxOutputTokens": max_tokens or 2048,
@@ -102,7 +113,7 @@ class GeminiProvider(BaseLLMProvider):
         }
         timeout = httpx.Timeout(60.0, connect=10.0)
 
-        yielded_any = False
+        yielded_any_to_consumer = False
         last_error_msg = None
 
         for current_model in models_to_try:
@@ -116,64 +127,116 @@ class GeminiProvider(BaseLLMProvider):
 
             async with httpx.AsyncClient(timeout=timeout) as client:
                 for attempt in range(max_retries):
-                    response = None
                     try:
-                        response = await client.stream("POST", url, headers=headers, json=payload).__aenter__()
-                        if response.status_code in (503, 429) and attempt < max_retries - 1:
-                            await response.aclose()
-                            wait_seconds = (attempt + 1) * 1.5
-                            logger.warning(
-                                "Gemini API modèle %s surchargé (%s), tentative %s/%s dans %.1fs...",
-                                current_model, response.status_code, attempt + 1, max_retries, wait_seconds
-                            )
-                            await asyncio.sleep(wait_seconds)
-                            continue
+                        async with client.stream("POST", url, headers=headers, json=payload) as response:
+                            if response.status_code in (503, 429) and attempt < max_retries - 1:
+                                wait_seconds = (attempt + 1) * 1.5
+                                logger.warning(
+                                    "Gemini API modèle %s surchargé (%s), tentative %s/%s dans %.1fs...",
+                                    current_model, response.status_code, attempt + 1, max_retries, wait_seconds
+                                )
+                                await asyncio.sleep(wait_seconds)
+                                continue
 
-                        if response.status_code in (429, 404, 503):
-                            clean_err = (await response.aread()).decode(errors="replace")[:200]
-                            await response.aclose()
-                            logger.warning(
-                                "Modèle %s indisponible (%s: %s). Bascule vers le modèle suivant...",
-                                current_model, response.status_code, clean_err
-                            )
-                            last_error_msg = f"{response.status_code}: {clean_err}"
-                            break
-
-                        if response.status_code != 200:
-                            err_content = (await response.aread()).decode(errors="replace")
-                            await response.aclose()
-                            logger.error("Erreur Gemini %s: %s", response.status_code, err_content[:200])
-                            last_error_msg = f"{response.status_code}: {err_content[:200]}"
-                            break
-
-                        # Flux SSE valide
-                        try:
-                            async for line in response.aiter_lines():
-                                if line.startswith("data: "):
-                                    data_str = line[6:].strip()
-                                    if not data_str:
-                                        continue
-                                    try:
-                                        event_data = json.loads(data_str)
-                                        candidates = event_data.get("candidates", [])
-                                        if candidates:
-                                            parts = candidates[0].get("content", {}).get("parts", [])
-                                            for part in parts:
-                                                text_chunk = part.get("text", "")
-                                                if text_chunk:
-                                                    yielded_any = True
-                                                    yield text_chunk
-                                    except json.JSONDecodeError:
-                                        logger.warning("Erreur décodage JSON SSE: %s", line[:100])
-                            model_success = True
-                            break
-                        except (httpx.ReadError, httpx.RemoteProtocolError) as stream_err:
-                            logger.warning("Interruption du flux pour %s: %s", current_model, stream_err)
-                            if yielded_any:
-                                model_success = True
+                            if response.status_code in (429, 404, 503):
+                                clean_err = (await response.aread()).decode(errors="replace")[:200]
+                                logger.warning(
+                                    "Modèle %s indisponible (%s: %s). Bascule vers le modèle suivant...",
+                                    current_model, response.status_code, clean_err
+                                )
+                                last_error_msg = f"{response.status_code}: {clean_err}"
                                 break
-                        finally:
-                            await response.aclose()
+
+                            if response.status_code != 200:
+                                err_content = (await response.aread()).decode(errors="replace")
+                                logger.error("Erreur Gemini %s: %s", response.status_code, err_content[:200])
+                                last_error_msg = f"{response.status_code}: {err_content[:200]}"
+                                break
+
+                            # Flux SSE valide
+                            initial_buffer: List[str] = []
+                            buffer_flushed = False
+                            stream_finished_cleanly = False
+                            stream_had_error = False
+
+                            try:
+                                async for line in response.aiter_lines():
+                                    line_clean = line.strip()
+                                    if not line_clean:
+                                        continue
+
+                                    if line_clean.startswith("data: "):
+                                        data_str = line_clean[6:].strip()
+                                        if not data_str:
+                                            continue
+                                        try:
+                                            event_data = json.loads(data_str)
+                                            if "error" in event_data:
+                                                err_msg = event_data["error"].get("message", str(event_data["error"]))
+                                                logger.warning("Gemini SSE error dans data: %s", err_msg)
+                                                last_error_msg = f"SSE error: {err_msg}"
+                                                stream_had_error = True
+                                                break
+
+                                            candidates = event_data.get("candidates", [])
+                                            if candidates:
+                                                cand = candidates[0]
+                                                parts = cand.get("content", {}).get("parts", [])
+                                                for part in parts:
+                                                    text_chunk = part.get("text", "")
+                                                    if text_chunk:
+                                                        if not buffer_flushed:
+                                                            initial_buffer.append(text_chunk)
+                                                            if sum(len(c) for c in initial_buffer) >= 40 or len(initial_buffer) >= 2:
+                                                                for b in initial_buffer:
+                                                                    yielded_any_to_consumer = True
+                                                                    yield b
+                                                                initial_buffer.clear()
+                                                                buffer_flushed = True
+                                                        else:
+                                                            yielded_any_to_consumer = True
+                                                            yield text_chunk
+
+                                                fr = cand.get("finishReason")
+                                                if fr in ("STOP", "MAX_TOKENS"):
+                                                    stream_finished_cleanly = True
+                                        except json.JSONDecodeError:
+                                            logger.warning("Erreur décodage JSON SSE: %s", line_clean[:100])
+
+                                    elif "error" in line_clean or line_clean.startswith("{"):
+                                        logger.warning("Erreur brute reçue dans le flux Gemini %s: %s", current_model, line_clean[:200])
+                                        last_error_msg = line_clean[:200]
+                                        stream_had_error = True
+                                        break
+
+                                # Si le stream s'est terminé sans avoir encore flushé le buffer
+                                if not buffer_flushed and initial_buffer and not stream_had_error:
+                                    for b in initial_buffer:
+                                        yielded_any_to_consumer = True
+                                        yield b
+                                    initial_buffer.clear()
+                                    buffer_flushed = True
+
+                                if (stream_finished_cleanly or not stream_had_error) and (yielded_any_to_consumer or buffer_flushed):
+                                    model_success = True
+                                    break
+                                else:
+                                    logger.warning(
+                                        "Stream pour %s interrompu sans achèvement (cleanly=%s, had_error=%s, buffered_len=%s).",
+                                        current_model, stream_finished_cleanly, stream_had_error, len(initial_buffer)
+                                    )
+                                    if not buffer_flushed:
+                                        initial_buffer.clear()
+                                        break
+                                    else:
+                                        raise RuntimeError(f"Flux {current_model} interrompu en cours de transmission: {last_error_msg}")
+
+                            except (httpx.ReadError, httpx.RemoteProtocolError) as stream_err:
+                                logger.warning("Interruption réseau du flux pour %s: %s", current_model, stream_err)
+                                if not buffer_flushed:
+                                    initial_buffer.clear()
+                                    break
+                                raise RuntimeError(f"Interruption réseau du flux {current_model}: {stream_err}")
 
                     except httpx.RequestError as exc:
                         if attempt < max_retries - 1:
@@ -182,10 +245,10 @@ class GeminiProvider(BaseLLMProvider):
                         logger.warning("Erreur de requête Gemini %s: %s", current_model, exc)
                         last_error_msg = str(exc)
 
-                if model_success or yielded_any:
+                if model_success:
                     return
 
-        if not yielded_any:
+        if not yielded_any_to_consumer:
             raise RuntimeError(f"Échec des modèles Gemini configurés. Dernière erreur: {last_error_msg}")
 
     async def send_message(

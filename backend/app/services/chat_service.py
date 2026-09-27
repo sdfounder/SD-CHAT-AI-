@@ -1,6 +1,7 @@
 import json
 import logging
 import time
+import uuid
 from typing import AsyncGenerator, Dict, Any, Optional, List
 from fastapi import HTTPException, status
 
@@ -105,10 +106,18 @@ class ChatService:
                 user_id=user_id
             )
 
+        start_time = time.time()
+        request_id = str(uuid.uuid4())
+        logger.info(
+            "[SD_CHAT_REQ_START] req_id=%s conv_id=%s user_plan=%s req_model=%s eff_model=%s prompt_len=%d",
+            request_id, conversation_id, user_plan, request.model, effective_model, len(request.content)
+        )
+
         # Émettre l'événement initial pour informer le client de l'ID conversation
         init_event = {
             "token": "",
             "done": False,
+            "request_id": request_id,
             "conversation_id": conversation_id,
             "title": conv.get("title") or "Nouvelle conversation",
             "model": effective_model,
@@ -220,9 +229,24 @@ class ChatService:
             logger.error("Erreur persistance réponse assistant: %s", save_err)
 
         # 7. Événement final signalant la fin du streaming avec message_id
+        duration_ms = int((time.time() - start_time) * 1000)
+        status_str = "error" if any("[Erreur" in r for r in accumulated_response) else "success"
+        logger.info(
+            "[SD_CHAT_REQ_END] req_id=%s conv_id=%s model=%s provider=%s duration_ms=%d tokens=%d fallback=%s status=%s",
+            request_id,
+            conversation_id,
+            executed_model,
+            executed_provider,
+            duration_ms,
+            tokens_count,
+            fallback_used,
+            status_str,
+        )
+
         final_event = {
             "token": "",
             "done": True,
+            "request_id": request_id,
             "conversation_id": conversation_id,
             "message_id": assistant_msg["id"] if assistant_msg else None,
             "title": final_title,
@@ -231,4 +255,5 @@ class ChatService:
             "fallback_used": fallback_used,
         }
         yield f"data: {json.dumps(final_event, ensure_ascii=False)}\n\n"
+
 

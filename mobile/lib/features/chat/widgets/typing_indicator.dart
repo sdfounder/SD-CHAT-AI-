@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../../core/theme/sd_chat_colors.dart';
+import '../../../shared/widgets/sd_chat_logo_widget.dart';
 
 class TypingIndicator extends StatefulWidget {
   const TypingIndicator({super.key});
@@ -35,16 +36,15 @@ class _TypingIndicatorState extends State<TypingIndicator>
         mainAxisSize: MainAxisSize.min,
         children: [
           Container(
-            padding: const EdgeInsets.all(6),
+            padding: const EdgeInsets.all(5),
             decoration: BoxDecoration(
               color: SDChatColors.surfaceHighlight,
               shape: BoxShape.circle,
               border: Border.all(color: SDChatColors.borderMedium, width: 0.8),
             ),
-            child: const Icon(
-              Icons.auto_awesome,
-              size: 14,
-              color: SDChatColors.primary,
+            child: const SDChatLogo(
+              size: 15,
+              withGlow: false,
             ),
           ),
           const SizedBox(width: 12),

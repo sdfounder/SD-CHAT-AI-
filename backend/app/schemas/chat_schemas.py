@@ -5,7 +5,7 @@ from pydantic import BaseModel, Field
 
 class ConversationCreate(BaseModel):
     title: Optional[str] = Field(default="Nouvelle conversation", max_length=255, description="Titre de la discussion")
-    model: Optional[str] = Field(default="gemini-3.6-flash", max_length=100, description="Modèle IA sélectionné")
+    model: Optional[str] = Field(default="gemini-3.8-flash", max_length=100, description="Modèle IA sélectionné")
     system_prompt: Optional[str] = Field(default=None, max_length=4000, description="Consigne système optionnelle")
 
 
@@ -84,7 +84,7 @@ class SendMessageRequest(BaseModel):
         description="ID de la conversation existante. Si absent, une nouvelle conversation est créée automatiquement."
     )
     content: str = Field(..., min_length=1, max_length=50000, description="Message textuel envoyé par l'utilisateur (max 50 000 caractères)")
-    model: Optional[str] = Field(default="gemini-3.6-flash", max_length=100, description="Modèle IA cible")
+    model: Optional[str] = Field(default="gemini-3.8-flash", max_length=100, description="Modèle IA cible")
     system_prompt: Optional[str] = Field(default=None, max_length=4000, description="Consigne de rôle ou personnalisation")
     temperature: Optional[float] = Field(default=0.7, ge=0.0, le=1.0)
     edit_message_id: Optional[str] = Field(

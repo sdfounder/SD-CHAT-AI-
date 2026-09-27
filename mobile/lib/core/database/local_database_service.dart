@@ -46,6 +46,15 @@ class LocalDatabaseService {
     return await openDatabase(
       path,
       version: _dbVersion,
+      onConfigure: (db) async {
+        if (!kIsWeb) {
+          try {
+            await db.execute('PRAGMA journal_mode = WAL;');
+            await db.execute('PRAGMA busy_timeout = 5000;');
+            await db.execute('PRAGMA synchronous = NORMAL;');
+          } catch (_) {}
+        }
+      },
       onCreate: (db, version) async {
         await db.execute('''
           CREATE TABLE offline_conversations (

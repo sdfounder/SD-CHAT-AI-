@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../../core/theme/sd_chat_colors.dart';
 import '../../../core/services/auth_service.dart';
+import '../../../shared/widgets/sd_chat_logo_widget.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -168,30 +169,29 @@ class _LoginScreenState extends State<LoginScreen> {
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                // Emblème Glowing Aura
+                // Emblème Officiel SD CHAT AI avec Glowing Aura
                 Container(
-                  width: 72,
-                  height: 72,
+                  width: 80,
+                  height: 80,
                   decoration: BoxDecoration(
                     color: SDChatColors.surfaceElevated,
                     shape: BoxShape.circle,
                     border: Border.all(
-                      color: SDChatColors.primary.withValues(alpha: 0.4),
+                      color: SDChatColors.primary.withValues(alpha: 0.45),
                       width: 1.5,
                     ),
                     boxShadow: [
                       BoxShadow(
-                        color: SDChatColors.primary.withValues(alpha: 0.2),
+                        color: SDChatColors.primary.withValues(alpha: 0.22),
                         blurRadius: 36,
                         spreadRadius: 8,
                       ),
                     ],
                   ),
                   child: const Center(
-                    child: Icon(
-                      Icons.auto_awesome,
-                      size: 32,
-                      color: SDChatColors.primary,
+                    child: SDChatLogo(
+                      size: 46,
+                      withGlow: false,
                     ),
                   ),
                 ),

@@ -4,6 +4,7 @@ import '../../../core/services/settings_service.dart';
 import '../../../core/i18n/settings_strings.dart';
 import '../../../core/theme/sd_chat_colors.dart';
 import '../services/support_service.dart';
+import '../../../shared/widgets/sd_chat_logo_widget.dart';
 
 class VersionCheckDialog extends StatefulWidget {
   const VersionCheckDialog({super.key});
@@ -66,12 +67,16 @@ class _VersionCheckDialogState extends State<VersionCheckDialog> {
       title: Row(
         children: [
           Container(
-            padding: const EdgeInsets.all(8),
+            padding: const EdgeInsets.all(6),
             decoration: BoxDecoration(
-              color: SDChatColors.primary.withValues(alpha: 0.15),
+              color: SDChatColors.surfaceElevated,
               borderRadius: BorderRadius.circular(10),
+              border: Border.all(
+                color: SDChatColors.primary.withValues(alpha: 0.3),
+                width: 0.8,
+              ),
             ),
-            child: const Icon(Icons.system_update_rounded, color: SDChatColors.primary, size: 22),
+            child: const SDChatLogo(size: 22),
           ),
           const SizedBox(width: 12),
           Expanded(

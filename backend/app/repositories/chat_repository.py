@@ -49,7 +49,7 @@ class ChatRepository:
     def create_conversation(
         user_id: str,
         title: str = "Nouvelle conversation",
-        model: str = "gemini-3.6-flash",
+        model: str = "gemini-3.8-flash",
         system_prompt: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Crée une nouvelle discussion pour un utilisateur."""
@@ -229,11 +229,14 @@ class ChatRepository:
         with db_manager.connect() as conn:
             rows = conn.run(
                 """
-                SELECT id, conversation_id, user_id, role, content, tokens_used, model, created_at
-                FROM public.chat_messages
-                WHERE conversation_id = :cid
+                SELECT * FROM (
+                    SELECT id, conversation_id, user_id, role, content, tokens_used, model, created_at
+                    FROM public.chat_messages
+                    WHERE conversation_id = :cid
+                    ORDER BY created_at DESC
+                    LIMIT :limit
+                ) sub
                 ORDER BY created_at ASC
-                LIMIT :limit
                 """,
                 cid=conversation_id,
                 limit=limit

@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../../../core/theme/sd_chat_colors.dart';
+import '../../../../shared/widgets/sd_chat_logo_widget.dart';
 
 class OnboardingIllustration extends StatelessWidget {
   final int pageIndex;
@@ -126,11 +127,10 @@ class OnboardingIllustration extends StatelessWidget {
               ),
             ],
           ),
-          child: Center(
-            child: Icon(
-              Icons.auto_awesome_rounded,
-              size: 48,
-              color: SDChatColors.primaryBright,
+          child: const Center(
+            child: SDChatLogo(
+              size: 58,
+              withGlow: false,
             ),
           ),
         ),
