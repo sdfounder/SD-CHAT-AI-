@@ -85,40 +85,6 @@ class _LoginScreenState extends State<LoginScreen> {
     }
   }
 
-  Future<void> _handleGoogleSignIn() async {
-    HapticFeedback.lightImpact();
-    setState(() {
-      _isLoading = true;
-      _errorMessage = null;
-      _successMessage = null;
-    });
-    try {
-      await _auth.signInWithGoogle();
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _errorMessage = "Erreur de connexion Google : $e";
-        });
-      }
-    } finally {
-      if (mounted) {
-        setState(() {
-          _isLoading = false;
-        });
-      }
-    }
-  }
-
-  Future<void> _handleDevSignIn() async {
-    HapticFeedback.lightImpact();
-    setState(() {
-      _isLoading = true;
-      _errorMessage = null;
-    });
-    await _auth.signInDevMode();
-    if (mounted) setState(() => _isLoading = false);
-  }
-
   InputDecoration _buildInputDecoration({
     required String hintText,
     required IconData prefixIcon,
@@ -537,83 +503,166 @@ class _LoginScreenState extends State<LoginScreen> {
                           ),
                         ),
                       ),
-                    ],
-                  ),
-                ),
+                      const SizedBox(height: 20),
 
-                const SizedBox(height: 24),
-
-                // Séparateur Visuel "OU"
-                Row(
-                  children: [
-                    const Expanded(child: Divider(color: SDChatColors.borderSubtle)),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 14),
-                      child: Text(
-                        'OU',
-                        style: TextStyle(
-                          color: SDChatColors.textMuted.withValues(alpha: 0.8),
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w600,
-                          letterSpacing: 1,
-                        ),
+                      // Séparateur "OU"
+                      Row(
+                        children: [
+                          Expanded(child: Divider(color: SDChatColors.borderMedium, thickness: 1)),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                            child: Text(
+                              'OU',
+                              style: TextStyle(
+                                color: SDChatColors.textMuted,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                          Expanded(child: Divider(color: SDChatColors.borderMedium, thickness: 1)),
+                        ],
                       ),
-                    ),
-                    const Expanded(child: Divider(color: SDChatColors.borderSubtle)),
-                  ],
-                ),
+                      const SizedBox(height: 18),
 
-                const SizedBox(height: 20),
-
-                // Bouton Google Authentication
-                InkWell(
-                  onTap: _isLoading ? null : _handleGoogleSignIn,
-                  borderRadius: BorderRadius.circular(14),
-                  child: Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.symmetric(vertical: 13),
-                    decoration: BoxDecoration(
-                      color: SDChatColors.surfaceElevated,
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(
-                        color: SDChatColors.borderMedium,
-                        width: 1,
-                      ),
-                    ),
-                    child: const Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(
-                          Icons.g_mobiledata_rounded,
-                          size: 28,
-                          color: Colors.white,
-                        ),
-                        SizedBox(width: 6),
-                        Text(
-                          'Continuer avec Google',
-                          style: TextStyle(
-                            color: SDChatColors.textPrimary,
-                            fontSize: 14.5,
-                            fontWeight: FontWeight.w600,
+                      // Bouton Officiel : Continuer avec SD ID (Propriétaire)
+                      InkWell(
+                        onTap: _isLoading
+                            ? null
+                            : () async {
+                                HapticFeedback.mediumImpact();
+                                setState(() {
+                                  _isLoading = true;
+                                  _errorMessage = null;
+                                  _successMessage = null;
+                                });
+                                try {
+                                  await _auth.signInWithSdId();
+                                } catch (e) {
+                                  if (mounted) {
+                                    setState(() {
+                                      _errorMessage = e.toString().replaceFirst('Exception: ', '');
+                                    });
+                                  }
+                                } finally {
+                                  if (mounted) {
+                                    setState(() {
+                                      _isLoading = false;
+                                    });
+                                  }
+                                }
+                              },
+                        borderRadius: BorderRadius.circular(14),
+                        child: Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.symmetric(vertical: 13, horizontal: 16),
+                          decoration: BoxDecoration(
+                            color: SDChatColors.surfaceElevated,
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(
+                              color: const Color(0xFF00E5FF).withValues(alpha: 0.6),
+                              width: 1.2,
+                            ),
+                            boxShadow: [
+                              BoxShadow(
+                                color: const Color(0xFF00E5FF).withValues(alpha: 0.12),
+                                blurRadius: 14,
+                                offset: const Offset(0, 3),
+                              ),
+                            ],
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Container(
+                                width: 26,
+                                height: 26,
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFF00E5FF).withValues(alpha: 0.15),
+                                  borderRadius: BorderRadius.circular(7),
+                                ),
+                                child: const Icon(
+                                  Icons.fingerprint_rounded,
+                                  color: Color(0xFF00E5FF),
+                                  size: 18,
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              const Text(
+                                'Continuer avec SD ID',
+                                style: TextStyle(
+                                  color: Color(0xFF00E5FF),
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: 0.2,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 12),
+                      ),
+                      const SizedBox(height: 12),
 
-                // Bouton Accès Test / Développeur
-                TextButton.icon(
-                  onPressed: _isLoading ? null : _handleDevSignIn,
-                  icon: const Icon(Icons.bolt_rounded, size: 16, color: SDChatColors.primary),
-                  label: const Text(
-                    'Accès Direct Développeur (Test Local)',
-                    style: TextStyle(
-                      color: SDChatColors.primary,
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w500,
-                    ),
+                      // Bouton Google Auth (Existant)
+                      InkWell(
+                        onTap: _isLoading
+                            ? null
+                            : () async {
+                                HapticFeedback.lightImpact();
+                                setState(() {
+                                  _isLoading = true;
+                                  _errorMessage = null;
+                                });
+                                try {
+                                  await _auth.signInWithGoogle();
+                                } catch (e) {
+                                  if (mounted) {
+                                    setState(() {
+                                      _errorMessage = e.toString().replaceFirst('Exception: ', '');
+                                    });
+                                  }
+                                } finally {
+                                  if (mounted) {
+                                    setState(() {
+                                      _isLoading = false;
+                                    });
+                                  }
+                                }
+                              },
+                        borderRadius: BorderRadius.circular(14),
+                        child: Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
+                          decoration: BoxDecoration(
+                            color: SDChatColors.surfaceElevated,
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(
+                              color: SDChatColors.borderMedium,
+                              width: 1,
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              const Icon(
+                                Icons.g_mobiledata_rounded,
+                                color: SDChatColors.textPrimary,
+                                size: 24,
+                              ),
+                              const SizedBox(width: 6),
+                              const Text(
+                                'Continuer avec Google',
+                                style: TextStyle(
+                                  color: SDChatColors.textPrimary,
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
 

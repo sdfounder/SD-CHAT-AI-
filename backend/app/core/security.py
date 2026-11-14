@@ -2,7 +2,7 @@ import logging
 from typing import Optional, Dict, Any
 import jwt
 from pydantic import BaseModel
-from fastapi import HTTPException, status, Header
+from fastapi import HTTPException, status, Header, Request
 
 from app.core.config import settings
 
@@ -74,29 +74,32 @@ def decode_supabase_jwt(token: str) -> Dict[str, Any]:
             pass
 
     # 2. Tentative avec secret JWT symétrique (HS256)
-    try:
-        if settings.supabase_jwt_secret and settings.supabase_jwt_secret != "placeholder-jwt-secret":
-            payload = jwt.decode(
+    secrets_to_try = []
+    if settings.supabase_jwt_secret and settings.supabase_jwt_secret != "placeholder-jwt-secret":
+        secrets_to_try.append(settings.supabase_jwt_secret)
+    if settings.environment == "development":
+        fallback_sec = "super-secret-jwt-token-sd-dev-2026"
+        if fallback_sec not in secrets_to_try:
+            secrets_to_try.append(fallback_sec)
+
+    for sec in secrets_to_try:
+        try:
+            return jwt.decode(
                 token,
-                settings.supabase_jwt_secret,
+                sec,
                 algorithms=["HS256"],
                 options={"verify_aud": False}
             )
-            return payload
-    except jwt.ExpiredSignatureError:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Jeton d'authentification expiré",
-        )
-    except Exception as e:
-        logger.error("Erreur validation JWT HS256: %s", str(e))
-
-    # 3. Fallback dev si aucun secret configuré
-    if settings.environment == "development":
-        try:
-            return jwt.decode(token, options={"verify_signature": False})
-        except Exception:
-            pass
+        except jwt.ExpiredSignatureError:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Jeton d'authentification expiré",
+            )
+        except jwt.InvalidSignatureError:
+            continue
+        except Exception as e:
+            logger.debug("Tentative validation JWT HS256: %s", str(e))
+            continue
 
     raise HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
@@ -113,24 +116,33 @@ def invalidate_user_profile_cache(user_id: Optional[str] = None) -> None:
         _user_profile_cache.clear()
 
 
-async def get_current_user(authorization: Optional[str] = Header(None)) -> AuthenticatedUser:
+async def get_current_user(
+    request: Request = None,
+    authorization: Optional[str] = Header(None),
+) -> AuthenticatedUser:
     """
-    Dépendance FastAPI pour extraire l'utilisateur courant depuis l'en-tête Authorization.
+    Dépendance FastAPI pour extraire l'utilisateur courant depuis l'en-tête Authorization
+    ou depuis le cookie HttpOnly de session Web (sd_chat_session).
     """
-    if not authorization:
+    token: Optional[str] = None
+    if authorization:
+        parts = authorization.split()
+        if len(parts) != 2 or parts[0].lower() != "bearer":
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Format du jeton invalide (doit être 'Bearer <token>')",
+            )
+        token = parts[1]
+    elif request is not None:
+        cookie_token = request.cookies.get(settings.sd_chat_session_cookie_name)
+        if cookie_token:
+            token = cookie_token
+
+    if not token:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="En-tête d'autorisation manquant (Bearer token requis)",
+            detail="En-tête d'autorisation manquant (Bearer token ou session cookie requis)",
         )
-
-    parts = authorization.split()
-    if len(parts) != 2 or parts[0].lower() != "bearer":
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Format du jeton invalide (doit être 'Bearer <token>')",
-        )
-
-    token = parts[1]
     payload = decode_supabase_jwt(token)
     user_id = payload.get("sub") or payload.get("id")
 
@@ -312,25 +324,27 @@ async def get_current_user(authorization: Optional[str] = Header(None)) -> Authe
 
 
 async def get_current_user_optional(
-    authorization: Optional[str] = Header(None)
+    request: Request = None,
+    authorization: Optional[str] = Header(None),
 ) -> Optional[AuthenticatedUser]:
     """Extrait l'utilisateur authentifié s'il est présent, sans lever 401 si absent."""
-    if not authorization:
+    if not authorization and (request is None or not request.cookies.get(settings.sd_chat_session_cookie_name)):
         return None
     try:
-        return await get_current_user(authorization=authorization)
+        return await get_current_user(request=request, authorization=authorization)
     except HTTPException:
         return None
 
 
 async def get_current_admin_user(
-    authorization: Optional[str] = Header(None)
+    request: Request = None,
+    authorization: Optional[str] = Header(None),
 ) -> AuthenticatedUser:
     """
     Dépendance stricte de sécurité réservée aux administrateurs.
     Exige un utilisateur connecté ET dont le rôle est 'admin' validé côté serveur dans Supabase.
     """
-    user = await get_current_user(authorization)
+    user = await get_current_user(request=request, authorization=authorization)
 
     # Double vérification stricte en base de données
     from app.database.connection import db_manager
@@ -371,6 +385,27 @@ def create_admin_access_token(user_id: str, email: str, expires_delta_hours: int
         "iat": int(datetime.now(timezone.utc).timestamp()),
         "iss": "sd-chat-ai-admin",
     }
-    secret = settings.supabase_jwt_secret or "super-secret-jwt-token-sd-dev-2026"
+    secret = settings.supabase_jwt_secret
+    if not secret:
+        raise RuntimeError("SUPABASE_JWT_SECRET manquant côté serveur.")
+    return jwt.encode(to_encode, secret, algorithm="HS256")
+
+
+def create_user_access_token(user_id: str, email: str, role: str = "user", expires_delta_days: int = 30) -> str:
+    """Génère un jeton JWT de session utilisateur sécurisé signé côté backend (compatible get_current_user)."""
+    from datetime import datetime, timezone, timedelta
+    expire = datetime.now(timezone.utc) + timedelta(days=expires_delta_days)
+    to_encode = {
+        "sub": user_id,
+        "email": email,
+        "role": role,
+        "exp": int(expire.timestamp()),
+        "iat": int(datetime.now(timezone.utc).timestamp()),
+        "iss": "sd-chat-ai-backend",
+        "aud": "authenticated",
+    }
+    secret = settings.supabase_jwt_secret
+    if not secret:
+        raise RuntimeError("SUPABASE_JWT_SECRET manquant côté serveur.")
     return jwt.encode(to_encode, secret, algorithm="HS256")
 

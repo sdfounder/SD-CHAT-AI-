@@ -24,40 +24,56 @@ class DatabaseConnectionManager:
         self._refresh_config()
 
     def _refresh_config(self):
+        if not settings.database_url:
+            self._user = ""
+            self._password = ""
+            self._host = ""
+            self._port = 5432
+            self._database = "postgres"
+            return
         parsed = urllib.parse.urlparse(settings.database_url)
-        self._user = urllib.parse.unquote(parsed.username or "postgres.ryvmacsmfvllhgbqbnkb")
-        self._password = urllib.parse.unquote(parsed.password or "sekoudiaby224")
-        self._host = parsed.hostname or "aws-1-eu-west-1.pooler.supabase.com"
+        self._user = urllib.parse.unquote(parsed.username or "")
+        self._password = urllib.parse.unquote(parsed.password or "")
+        self._host = parsed.hostname or ""
         self._port = parsed.port or 5432
         self._database = parsed.path.lstrip("/") or "postgres"
 
     def _create_connection(self) -> pg8000.native.Connection:
-        """Ouvre une nouvelle connexion vers le pooler PostgreSQL avec SSL et résolution DNS IPv4 directe."""
+        """Ouvre une nouvelle connexion vers le pooler PostgreSQL avec vérification TLS stricte."""
         self._refresh_config()
-        target_host = self._host
+        if not self._host or not self._user or not self._password:
+            raise RuntimeError("Configuration DATABASE_URL manquante ou incomplète.")
 
-        ctx = ssl.create_default_context()
-        ctx.check_hostname = False
-        ctx.verify_mode = ssl.CERT_NONE
+        if settings.database_ssl_ca_file:
+            import os
+            if not os.path.isfile(settings.database_ssl_ca_file):
+                raise RuntimeError(
+                    f"Certificat CA PostgreSQL introuvable : {settings.database_ssl_ca_file}"
+                )
+            ctx = ssl.create_default_context(cafile=settings.database_ssl_ca_file)
+        elif settings.database_ssl_ca_pem:
+            pem_data = settings.database_ssl_ca_pem.replace("\\n", "\n")
+            ctx = ssl.create_default_context(cadata=pem_data)
+        else:
+            ctx = ssl.create_default_context()
+        ctx.check_hostname = True
+        ctx.verify_mode = ssl.CERT_REQUIRED
 
         last_err = None
-        for attempt in range(2):
+        for attempt in range(3):
             try:
                 return pg8000.native.Connection(
                     user=self._user,
                     password=self._password,
-                    host=target_host,
+                    host=self._host,
                     port=self._port,
                     database=self._database,
                     ssl_context=ctx,
-                    timeout=30,
+                    timeout=45,
                 )
-
             except Exception as e:
                 last_err = e
-                if attempt == 1:
-                    raise
-                time.sleep(0.3)
+                time.sleep(0.5)
         raise last_err
 
     def get_connection(self) -> pg8000.native.Connection:

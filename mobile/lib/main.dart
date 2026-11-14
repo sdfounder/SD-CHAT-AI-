@@ -1,3 +1,4 @@
+import 'package:app_links/app_links.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'core/theme/sd_chat_theme.dart';
@@ -25,6 +26,18 @@ void main() async {
 
   final authService = AuthService();
   await authService.initialize();
+
+  // Écoute des Deep Links pour le retour Sign in with SD ID
+  final appLinks = AppLinks();
+  appLinks.uriLinkStream.listen((uri) async {
+    if (uri.scheme == 'sdchat' && uri.host == 'auth' && uri.path == '/callback') {
+      try {
+        await authService.handleSdIdCallback(uri);
+      } catch (e) {
+        debugPrint('[DeepLink] Erreur callback SD ID : $e');
+      }
+    }
+  });
 
   final onboardingService = OnboardingService.instance;
   await onboardingService.initialize();

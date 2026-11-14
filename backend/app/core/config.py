@@ -15,16 +15,16 @@ class Settings(BaseSettings):
     port: int = Field(default=8000)
     debug: bool = Field(default=True)
 
-    # Base de données PostgreSQL (Supabase SD-DEV)
-    database_url: str = Field(
-        default="postgresql://postgres.ryvmacsmfvllhgbqbnkb:sekoudiaby224@aws-1-eu-west-1.pooler.supabase.com:5432/postgres"
-    )
+    # Base de données PostgreSQL (Supabase SD-DEV, chargée depuis .env / variables d'environnement)
+    database_url: str = Field(default="")
+    database_ssl_ca_file: str = Field(default="")
+    database_ssl_ca_pem: str = Field(default="")
 
     # Supabase Infrastructure
     supabase_url: str = Field(default="https://ryvmacsmfvllhgbqbnkb.supabase.co")
     supabase_anon_key: str = Field(default="")
     supabase_service_role_key: str = Field(default="")
-    supabase_jwt_secret: str = Field(default="super-secret-jwt-token-sd-dev-2026")
+    supabase_jwt_secret: str = Field(default="")
 
     # Moteurs IA (SD AI Gateway)
     gemini_api_key: str = Field(default="")
@@ -47,7 +47,35 @@ class Settings(BaseSettings):
     stripe_webhook_secret: str = Field(default="")
 
     # CORS
-    cors_origins: List[str] = Field(default=["*"])
+    cors_origins: List[str] = Field(
+        default=[
+            "http://localhost:3000",
+            "http://localhost:8000",
+            "http://localhost:8080",
+            "http://127.0.0.1:3000",
+            "http://127.0.0.1:8000",
+            "https://sd-chat-admin.web.app",
+            "https://sd-chat-ai-backend.onrender.com",
+        ]
+    )
+
+    # SD ID (SD-ACCOUNT) — OAuth 2.1 / OIDC (DEV / Preview)
+    sd_id_issuer: str = Field(default="https://account.sd-studios.com")
+    sd_id_client_id: str = Field(default="sd_chat_ai")
+    sd_id_client_secret: str = Field(default="")
+    sd_id_jwks_cache_ttl: int = Field(default=3600)
+    sd_id_allowed_redirect_uris: List[str] = Field(
+        default=[
+            "sdchat://auth/callback",
+            "http://localhost:8000/api/v1/auth/sd-id/web/callback",
+            "http://127.0.0.1:8000/api/v1/auth/sd-id/web/callback",
+            "http://localhost:3000/api/v1/auth/sd-id/web/callback",
+            "http://localhost:8080/api/v1/auth/sd-id/web/callback",
+            "https://sd-chat-ai-backend.onrender.com/api/v1/auth/sd-id/web/callback",
+        ]
+    )
+    sd_chat_session_cookie_name: str = Field(default="sd_chat_session")
+    sd_id_tx_cookie_name: str = Field(default="sd_chat_sd_id_tx")
 
 
 settings = Settings()

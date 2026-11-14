@@ -25,4 +25,11 @@ class AppConfig {
 
   // Modèle IA de référence V1 géré côté backend
   static const String defaultModel = 'gemini-3.8-flash';
+
+  // Configuration SD ID (OAuth 2.1 / OIDC — DEV / Preview)
+  static const String sdIdIssuer = String.fromEnvironment(
+    'SD_ID_ISSUER',
+    defaultValue: 'https://account.sd-studios.com',
+  );
+  static const String sdIdClientId = 'sd_chat_ai';
 }

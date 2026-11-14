@@ -21,11 +21,9 @@ class ChatRepository:
             name_val = full_name or "Utilisateur SD"
             tier_val = tier or "free"
 
-            # Règle premier utilisateur : Si aucun administrateur n'existe encore en base, le premier devient SUPER ADMIN
-            admin_rows = conn.run("SELECT count(*) FROM public.profiles WHERE role = 'admin'")
-            admin_count = admin_rows[0][0] if admin_rows else 0
-            assigned_role = "admin" if admin_count == 0 else "user"
-            assigned_tier = "premium" if assigned_role == "admin" else tier_val
+            # Règle stricte : tout nouvel utilisateur créé automatiquement reçoit le rôle 'user'
+            assigned_role = "user"
+            assigned_tier = tier_val
 
             conn.run(
                 """

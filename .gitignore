@@ -33,6 +33,9 @@ mobile/android/.gradle/
 *.jks
 *.keystore
 key.properties
+*.crt
+*.pem
+*.key
 
 # Firebase
 firebase-debug.log

@@ -59,9 +59,9 @@ class AdminService:
         """Lit les informations d'administration officielles depuis .sd_admin_secret.txt si présent."""
         path = "/home/sekoudiaby433/.sd_admin_secret.txt"
         creds = {
-            "email": "admin@sd.media",
-            "password": "x5$XguqWZV&Pc#VyeumA5rq8ee",
-            "uid": "y38rkGoA48PmhvPEBNSlEuJAvix2",
+            "email": os.getenv("SD_ADMIN_EMAIL", ""),
+            "password": os.getenv("SD_ADMIN_PASSWORD", ""),
+            "uid": os.getenv("SD_ADMIN_UID", ""),
         }
         if os.path.exists(path):
             try:

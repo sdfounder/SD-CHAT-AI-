@@ -1,8 +1,13 @@
+import 'dart:convert';
 import 'package:flutter/foundation.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../config/app_config.dart';
 import '../database/local_database_service.dart';
+import '../security/pkce_helper.dart';
 
 class AuthService extends ChangeNotifier {
   static final AuthService _instance = AuthService._internal();
@@ -13,6 +18,10 @@ class AuthService extends ChangeNotifier {
   static const String _prefEmailKey = 'sd_chat_auth_email';
   static const String _prefNameKey = 'sd_chat_auth_name';
   static const String _prefTokenKey = 'sd_chat_auth_token';
+
+  static const FlutterSecureStorage _secureStorage = FlutterSecureStorage(
+    aOptions: AndroidOptions(encryptedSharedPreferences: true),
+  );
 
   SupabaseClient? _supabase;
   bool _isInitialized = false;
@@ -94,14 +103,24 @@ class AuthService extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Restaure la session depuis SharedPreferences
+  /// Restaure la session depuis le stockage sécurisé (avec migration depuis SharedPreferences)
   Future<void> _restorePersistedSession() async {
     try {
       final prefs = await SharedPreferences.getInstance();
       final savedId = prefs.getString(_prefUserIdKey);
       final savedEmail = prefs.getString(_prefEmailKey);
       final savedName = prefs.getString(_prefNameKey);
-      final savedToken = prefs.getString(_prefTokenKey);
+      String? savedToken = await _secureStorage.read(key: _prefTokenKey);
+
+      // Migration ponctuelle d'un ancien jeton stocké en clair dans SharedPreferences
+      if (savedToken == null || savedToken.isEmpty) {
+        final legacyToken = prefs.getString(_prefTokenKey);
+        if (legacyToken != null && legacyToken.isNotEmpty) {
+          savedToken = legacyToken;
+          await _secureStorage.write(key: _prefTokenKey, value: legacyToken);
+          await prefs.remove(_prefTokenKey);
+        }
+      }
 
       // Si Supabase n'a pas déjà restauré un utilisateur mais que SharedPreferences en a un
       if ((_supabase == null || _supabase!.auth.currentUser == null) &&
@@ -123,7 +142,7 @@ class AuthService extends ChangeNotifier {
     }
   }
 
-  /// Enregistre la session dans SharedPreferences pour survie aux redémarrages
+  /// Enregistre les métadonnées non sensibles et stocke le jeton dans FlutterSecureStorage
   Future<void> _saveSessionLocally({
     required String id,
     required String email,
@@ -135,7 +154,8 @@ class AuthService extends ChangeNotifier {
       await prefs.setString(_prefUserIdKey, id);
       await prefs.setString(_prefEmailKey, email);
       await prefs.setString(_prefNameKey, name);
-      await prefs.setString(_prefTokenKey, token);
+      await prefs.remove(_prefTokenKey);
+      await _secureStorage.write(key: _prefTokenKey, value: token);
     } catch (e) {
       debugPrint('Erreur sauvegarde session locale: $e');
     }
@@ -171,6 +191,159 @@ class AuthService extends ChangeNotifier {
     }
     notifyListeners();
   }
+
+  // Clés sécurisées temporaires pour le flux PKCE + OIDC en cours
+  static const String _prefPkceVerifierKey = 'sd_chat_pkce_verifier';
+  static const String _prefPkceStateKey = 'sd_chat_pkce_state';
+  static const String _prefPkceNonceKey = 'sd_chat_pkce_nonce';
+
+  /// 1. Lance le flux officiel "Sign in with SD ID" avec OAuth 2.1 + PKCE S256
+  Future<void> signInWithSdId({bool isRegister = false}) async {
+    if (kIsWeb) {
+      final returnTo = Uri.base.origin;
+      final mode = isRegister ? 'register' : 'login';
+      final webAuthorizeUri = Uri.parse(
+        '${AppConfig.apiBaseUrl}/v1/auth/sd-id/authorize'
+        '?return_to=${Uri.encodeComponent(returnTo)}&mode=$mode',
+      );
+      if (!await launchUrl(webAuthorizeUri, webOnlyWindowName: '_self')) {
+        throw 'Impossible d\'ouvrir le portail SD ID. Vérifiez votre connexion.';
+      }
+      return;
+    }
+
+    final verifier = SdChatPkceHelper.generateCodeVerifier(64);
+    final challenge = SdChatPkceHelper.deriveCodeChallenge(verifier);
+    final state = SdChatPkceHelper.generateState(32);
+    final nonce = SdChatPkceHelper.generateState(32);
+
+    // Sauvegarde sécurisée du state, nonce et verifier pour validation au retour
+    await _secureStorage.write(key: _prefPkceVerifierKey, value: verifier);
+    await _secureStorage.write(key: _prefPkceStateKey, value: state);
+    await _secureStorage.write(key: _prefPkceNonceKey, value: nonce);
+
+    const redirectUri = 'sdchat://auth/callback';
+    const scope = 'openid profile email';
+
+    final authorizeUri = Uri.parse(
+      '${AppConfig.sdIdIssuer}/oauth/authorize?'
+      'client_id=${AppConfig.sdIdClientId}&'
+      'redirect_uri=${Uri.encodeComponent(redirectUri)}&'
+      'response_type=code&'
+      'scope=${Uri.encodeComponent(scope)}&'
+      'state=$state&'
+      'nonce=$nonce&'
+      'code_challenge=$challenge&'
+      'code_challenge_method=S256'
+      '${isRegister ? '&prompt=create' : ''}',
+    );
+
+    try {
+      if (await canLaunchUrl(authorizeUri)) {
+        await launchUrl(authorizeUri, mode: LaunchMode.externalApplication);
+      } else {
+        throw 'Impossible d\'ouvrir le navigateur pour SD ID. Vérifiez votre connexion.';
+      }
+    } catch (e) {
+      debugPrint('[AuthService] Erreur ouverture SD ID : $e');
+      rethrow;
+    }
+  }
+
+  /// 2. Traite le retour du Deep Link SD ID (sdchat://auth/callback?code=...&state=...)
+  Future<void> handleSdIdCallback(Uri uri) async {
+    final code = uri.queryParameters['code'];
+    final state = uri.queryParameters['state'];
+    final error = uri.queryParameters['error'];
+    final errorDesc = uri.queryParameters['error_description'];
+
+    if (error != null) {
+      throw errorDesc ?? 'Connexion SD ID annulée ou refusée ($error).';
+    }
+
+    if (code == null || code.isEmpty) {
+      throw 'Code d\'autorisation manquant dans la réponse SD ID.';
+    }
+
+    final savedState = await _secureStorage.read(key: _prefPkceStateKey);
+    final savedVerifier = await _secureStorage.read(key: _prefPkceVerifierKey);
+    final savedNonce = await _secureStorage.read(key: _prefPkceNonceKey);
+
+    // Nettoyage immédiat des valeurs temporaires
+    await _secureStorage.delete(key: _prefPkceStateKey);
+    await _secureStorage.delete(key: _prefPkceVerifierKey);
+    await _secureStorage.delete(key: _prefPkceNonceKey);
+
+    // Validation stricte du paramètre state (Protection CSRF)
+    if (savedState == null || savedState != state) {
+      throw 'Échec de validation de sécurité : paramètre "state" invalide ou session expirée.';
+    }
+
+    if (savedVerifier == null || savedVerifier.isEmpty) {
+      throw 'Session PKCE expirée : vérificateur introuvable. Veuillez réessayer.';
+    }
+
+    // 3. Appel au backend FastAPI pour échanger le code contre un jeton de session réel
+    final callbackUrl = Uri.parse('${AppConfig.apiBaseUrl}/v1/auth/sd-id/callback');
+    final response = await http.post(
+      callbackUrl,
+      headers: {
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+      },
+      body: jsonEncode({
+        'code': code,
+        'code_verifier': savedVerifier,
+        'redirect_uri': 'sdchat://auth/callback',
+        if (savedNonce != null && savedNonce.isNotEmpty) 'nonce': savedNonce,
+      }),
+    );
+
+    if (response.statusCode != 200) {
+      String errorMsg = 'Échec de l\'authentification SD ID (${response.statusCode})';
+      try {
+        final errJson = jsonDecode(response.body);
+        if (errJson['detail'] != null) {
+          errorMsg = errJson['detail'].toString();
+        }
+      } catch (_) {}
+      throw errorMsg;
+    }
+
+    final data = jsonDecode(response.body) as Map<String, dynamic>;
+    final accessToken = data['access_token'] as String;
+    final userData = data['user'] as Map<String, dynamic>;
+
+    final userId = userData['id'] as String;
+    final email = userData['email'] as String? ?? 'user@sd.eco';
+    final fullName = userData['full_name'] as String? ?? 'Utilisateur SD';
+
+    // 4. Établir la session locale persistante SD CHAT AI
+    _devUser = User(
+      id: userId,
+      appMetadata: {},
+      userMetadata: {
+        'full_name': fullName,
+        'sd_id': userData['sd_id'],
+        'role': userData['role'] ?? 'user',
+        'tier': userData['tier'] ?? 'free',
+      },
+      aud: 'authenticated',
+      createdAt: DateTime.now().toIso8601String(),
+      email: email,
+    );
+    _persistedToken = accessToken;
+
+    await _saveSessionLocally(
+      id: userId,
+      email: email,
+      name: fullName,
+      token: accessToken,
+    );
+
+    notifyListeners();
+  }
+
 
   /// Inscription officielle et création de compte par Email et Mot de passe
   Future<void> signUpWithEmail({
@@ -301,20 +474,26 @@ class AuthService extends ChangeNotifier {
 
     if (leavingUserId != null && leavingUserId.isNotEmpty) {
       try {
-        await LocalDatabaseService.instance.clearUserData(leavingUserId);
+        await LocalDatabaseService.instance
+            .clearUserData(leavingUserId)
+            .timeout(const Duration(seconds: 1));
       } catch (e) {
         debugPrint('Erreur nettoyage SQLite local au logout: $e');
       }
     }
 
     try {
+      await _secureStorage.delete(key: _prefTokenKey);
+      await _secureStorage.delete(key: _prefPkceStateKey);
+      await _secureStorage.delete(key: _prefPkceVerifierKey);
+      await _secureStorage.delete(key: _prefPkceNonceKey);
       final prefs = await SharedPreferences.getInstance();
       await prefs.remove(_prefUserIdKey);
       await prefs.remove(_prefEmailKey);
       await prefs.remove(_prefNameKey);
       await prefs.remove(_prefTokenKey);
     } catch (e) {
-      debugPrint('Erreur suppression SharedPreferences: $e');
+      debugPrint('Erreur suppression stockage session: $e');
     }
 
     if (_supabase != null) {
