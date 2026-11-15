@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../core/theme/sd_chat_colors.dart';
+import 'sd_loading_indicator.dart';
 
 /// Widget officiel pour afficher le logo officiel de SD CHAT AI.
 /// Conforme aux standards d'intégration premium (ChatGPT, Claude, Gemini).
@@ -217,13 +218,13 @@ class SDChatSplashScreen extends StatelessWidget {
 
               const Spacer(flex: 2),
 
-              // Indicateur subtil de chargement
-              SizedBox(
+              // Indicateur subtil de chargement officiel universel
+              const SizedBox(
                 width: 22,
                 height: 22,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2,
-                  color: SDChatColors.primary.withValues(alpha: 0.8),
+                child: SdLoadingIndicator.mini(
+                  size: 22,
+                  strokeWidth: 2.2,
                 ),
               ),
 
