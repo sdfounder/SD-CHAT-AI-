@@ -1,8 +1,15 @@
+import hashlib
+import hmac
 import logging
+import secrets
+import time
 from typing import Optional, Dict, Any
+from urllib.parse import urlparse
 import jwt
 from pydantic import BaseModel
-from fastapi import HTTPException, status, Header, Request
+from fastapi import HTTPException, status, Header, Depends, Request
+from fastapi.responses import JSONResponse
+from starlette.middleware.base import BaseHTTPMiddleware
 
 from app.core.config import settings
 
@@ -107,6 +114,7 @@ def decode_supabase_jwt(token: str) -> Dict[str, Any]:
     )
 
 
+
 def invalidate_user_profile_cache(user_id: Optional[str] = None) -> None:
     """Invalide le cache local de profil utilisateur."""
     global _user_profile_cache
@@ -143,6 +151,7 @@ async def get_current_user(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="En-tête d'autorisation manquant (Bearer token ou session cookie requis)",
         )
+
     payload = decode_supabase_jwt(token)
     user_id = payload.get("sub") or payload.get("id")
 
@@ -307,7 +316,8 @@ async def get_current_user(
             logger.warning("Erreur vérification profil pour %s: %s", user_id, e)
 
     # Bloquer les non-admins si maintenance active
-    if _maintenance_cache.get("enabled") and db_role != "admin":
+    ADMIN_ROLES = {"owner", "admin", "support", "analyst"}
+    if _maintenance_cache.get("enabled") and db_role not in ADMIN_ROLES:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=_maintenance_cache.get("message") or "SD CHAT AI est temporairement en maintenance."
@@ -336,13 +346,16 @@ async def get_current_user_optional(
         return None
 
 
+ADMIN_STAFF_ROLES = {"owner", "admin", "support", "analyst"}
+
+
 async def get_current_admin_user(
     request: Request = None,
     authorization: Optional[str] = Header(None),
 ) -> AuthenticatedUser:
     """
-    Dépendance stricte de sécurité réservée aux administrateurs.
-    Exige un utilisateur connecté ET dont le rôle est 'admin' validé côté serveur dans Supabase.
+    Dépendance stricte de sécurité réservée à l'équipe administrative (owner, admin, support, analyst).
+    Exige un utilisateur connecté ET dont le rôle administratif est validé côté serveur dans Supabase.
     """
     user = await get_current_user(request=request, authorization=authorization)
 
@@ -350,7 +363,12 @@ async def get_current_admin_user(
     from app.database.connection import db_manager
     with db_manager.connect() as conn:
         rows = conn.run(
-            "SELECT role, is_suspended FROM public.profiles WHERE id = :uid",
+            """
+            SELECT p.role, p.is_suspended, c.is_super_admin
+            FROM public.profiles p
+            LEFT JOIN public.admin_credentials c ON c.id = p.id
+            WHERE p.id = :uid
+            """,
             uid=user.id
         )
         if not rows:
@@ -358,29 +376,53 @@ async def get_current_admin_user(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Accès interdit. Profil administrateur introuvable."
             )
-        role, is_suspended = rows[0]
+        role, is_suspended, is_super = rows[0]
         if is_suspended:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Accès interdit. Compte administrateur suspendu."
             )
-        if role != "admin":
+
+        # Élévation automatique pour le Super Admin / Créateur SD officiel
+        effective_role = role
+        if is_super and role in ("admin", "owner", None):
+            effective_role = "owner"
+        elif not role or role not in ADMIN_STAFF_ROLES:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Accès interdit. Privilèges administrateur requis."
             )
 
+    user.role = effective_role
     return user
 
 
-def create_admin_access_token(user_id: str, email: str, expires_delta_hours: int = 24) -> str:
+def require_role(*allowed_roles: str):
+    """
+    Fabrique de dépendance FastAPI vérifiant que l'utilisateur administratif connecté
+    possède l'un des rôles autorisés (vérification stricte côté serveur).
+    """
+    async def _role_checker(
+        current_admin: AuthenticatedUser = Depends(get_current_admin_user),
+    ) -> AuthenticatedUser:
+        if current_admin.role not in allowed_roles:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Action non autorisée. Privilèges insuffisants pour le rôle '{current_admin.role}'. Rôle requis : {', '.join(allowed_roles)}.",
+            )
+        return current_admin
+
+    return _role_checker
+
+
+def create_admin_access_token(user_id: str, email: str, role: str = "admin", expires_delta_hours: int = 24) -> str:
     """Génère un jeton JWT d'administration sécurisé signé côté backend."""
     from datetime import datetime, timezone, timedelta
     expire = datetime.now(timezone.utc) + timedelta(hours=expires_delta_hours)
     to_encode = {
         "sub": user_id,
         "email": email,
-        "role": "admin",
+        "role": role,
         "exp": int(expire.timestamp()),
         "iat": int(datetime.now(timezone.utc).timestamp()),
         "iss": "sd-chat-ai-admin",
@@ -408,4 +450,147 @@ def create_user_access_token(user_id: str, email: str, role: str = "user", expir
     if not secret:
         raise RuntimeError("SUPABASE_JWT_SECRET manquant côté serveur.")
     return jwt.encode(to_encode, secret, algorithm="HS256")
+
+
+def _get_csrf_signing_key() -> bytes:
+    secret = settings.supabase_jwt_secret
+    if not secret:
+        raise RuntimeError("SUPABASE_JWT_SECRET manquant côté serveur.")
+    return f"csrf:{secret}".encode("utf-8")
+
+
+def generate_csrf_token(session_token: str) -> str:
+    """Génère un jeton CSRF aléatoire lié cryptographiquement au sub et à l'instance de session."""
+    payload = decode_supabase_jwt(session_token)
+    sub = str(payload.get("sub") or payload.get("id") or "").strip()
+    exp = payload.get("exp")
+    if not sub or exp is None:
+        raise RuntimeError("Impossible de lier le jeton CSRF : sub ou exp manquant.")
+    session_fp = hashlib.sha256(session_token.encode("utf-8")).hexdigest()[:16]
+    nonce = secrets.token_urlsafe(24)
+    msg = f"{sub}:{session_fp}:{int(exp)}:{nonce}".encode("utf-8")
+    sig = hmac.new(_get_csrf_signing_key(), msg, hashlib.sha256).hexdigest()
+    return f"{nonce}.{sig}"
+
+
+def verify_csrf_token(
+    session_token: Optional[str],
+    csrf_cookie: Optional[str],
+    csrf_header: Optional[str],
+) -> bool:
+    """Vérifie en temps constant que le jeton CSRF correspond au cookie, au sub et à la session active."""
+    if not session_token or not csrf_cookie or not csrf_header or "." not in csrf_header:
+        return False
+    if not hmac.compare_digest(csrf_cookie, csrf_header):
+        return False
+    try:
+        payload = decode_supabase_jwt(session_token)
+    except HTTPException:
+        return False
+    sub = str(payload.get("sub") or payload.get("id") or "").strip()
+    exp = payload.get("exp")
+    if not sub or exp is None or float(exp) <= time.time():
+        return False
+    session_fp = hashlib.sha256(session_token.encode("utf-8")).hexdigest()[:16]
+    nonce, sig = csrf_header.rsplit(".", 1)
+    if not nonce or not sig:
+        return False
+    msg = f"{sub}:{session_fp}:{int(exp)}:{nonce}".encode("utf-8")
+    expected_sig = hmac.new(_get_csrf_signing_key(), msg, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(sig, expected_sig)
+
+
+_CSRF_MUTATING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+_CSRF_EXEMPT_PATHS = {
+    "/api/v1/billing/webhook",
+    "/v1/billing/webhook",
+    "/api/v1/auth/login",
+    "/v1/auth/login",
+    "/api/v1/auth/signup",
+    "/v1/auth/signup",
+    "/api/v1/auth/sd-id/callback",
+    "/v1/auth/sd-id/callback",
+    "/api/v1/admin/auth/login",
+    "/v1/admin/auth/login",
+    "/api/v1/admin/auth/register",
+    "/v1/admin/auth/register",
+    "/api/admin/auth/login",
+    "/admin/auth/login",
+    "/api/admin/auth/register",
+    "/admin/auth/register",
+}
+
+
+def _get_allowed_csrf_origins() -> set[str]:
+    origins = {o.strip().rstrip("/") for o in settings.cors_origins if o and o.strip() != "*"}
+    for uri in settings.sd_id_allowed_redirect_uris:
+        parsed = urlparse((uri or "").strip())
+        if parsed.scheme in ("http", "https") and parsed.netloc:
+            origins.add(f"{parsed.scheme}://{parsed.netloc}")
+    return origins
+
+
+def _extract_request_origin(request: Request) -> str:
+    origin_hdr = request.headers.get("origin")
+    if origin_hdr:
+        return origin_hdr.strip().rstrip("/")
+    referer_hdr = request.headers.get("referer")
+    if referer_hdr:
+        parsed = urlparse(referer_hdr.strip())
+        if parsed.scheme in ("http", "https") and parsed.netloc:
+            return f"{parsed.scheme}://{parsed.netloc}"
+    return ""
+
+
+class CSRFProtectionMiddleware(BaseHTTPMiddleware):
+    """Protection CSRF pour les requêtes mutantes authentifiées par cookie sd_chat_session."""
+
+    async def dispatch(self, request: Request, call_next):
+        if request.method.upper() not in _CSRF_MUTATING_METHODS:
+            return await call_next(request)
+
+        if request.url.path in _CSRF_EXEMPT_PATHS:
+            return await call_next(request)
+
+        auth_header = request.headers.get("authorization")
+        if auth_header:
+            parts = auth_header.split()
+            if len(parts) != 2 or parts[0].lower() != "bearer":
+                return JSONResponse(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    content={"detail": "Format du jeton invalide (doit être 'Bearer <token>')"},
+                )
+            try:
+                decode_supabase_jwt(parts[1])
+            except HTTPException as exc:
+                return JSONResponse(
+                    status_code=exc.status_code,
+                    content={"detail": exc.detail},
+                )
+            return await call_next(request)
+
+        session_cookie = request.cookies.get(settings.sd_chat_session_cookie_name)
+        if not session_cookie:
+            return await call_next(request)
+
+        request_origin = _extract_request_origin(request)
+        if not request_origin or request_origin not in _get_allowed_csrf_origins():
+            logger.warning("Requête CSRF bloquée : origine non autorisée sur %s", request.url.path)
+            return JSONResponse(
+                status_code=status.HTTP_403_FORBIDDEN,
+                content={"detail": "Origine CSRF non autorisée."},
+            )
+
+        csrf_cookie = request.cookies.get(settings.sd_chat_csrf_cookie_name)
+        csrf_header = request.headers.get("x-csrf-token")
+        if not verify_csrf_token(session_cookie, csrf_cookie, csrf_header):
+            logger.warning("Requête CSRF bloquée : jeton CSRF invalide ou manquant sur %s", request.url.path)
+            return JSONResponse(
+                status_code=status.HTTP_403_FORBIDDEN,
+                content={"detail": "Jeton CSRF manquant ou invalide."},
+            )
+
+        return await call_next(request)
+
+
 

@@ -1,10 +1,10 @@
 import 'dart:io';
 import 'package:flutter/foundation.dart';
-import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import '../../../core/config/app_config.dart';
 import '../../../core/database/local_database_service.dart';
 import '../../../core/services/auth_service.dart';
+import '../../../core/services/sd_api_http_client.dart';
 
 class DataControlService {
   static final DataControlService instance = DataControlService._internal();
@@ -75,16 +75,13 @@ class DataControlService {
 
   /// Supprime les conversations et messages cloud sur Supabase
   Future<bool> deleteCloudData() async {
-    final token = AuthService().accessToken;
-    if (token == null || token.isEmpty) return false;
+    final auth = AuthService();
+    final token = auth.accessToken;
+    if (!auth.isWebCookieSession && (token == null || token.isEmpty)) return false;
 
     try {
-      final response = await http.delete(
+      final response = await SdApiHttpClient(authService: auth).delete(
         Uri.parse('${AppConfig.apiBaseUrl}/v1/data/cloud'),
-        headers: {
-          'Authorization': 'Bearer $token',
-          'Accept': 'application/json',
-        },
       );
 
       if (response.statusCode == 200) {
@@ -101,16 +98,13 @@ class DataControlService {
 
   /// Supprime définitivement le compte utilisateur et déconnecte l'application
   Future<bool> deleteAccount() async {
-    final token = AuthService().accessToken;
-    if (token == null || token.isEmpty) return false;
+    final auth = AuthService();
+    final token = auth.accessToken;
+    if (!auth.isWebCookieSession && (token == null || token.isEmpty)) return false;
 
     try {
-      final response = await http.delete(
+      final response = await SdApiHttpClient(authService: auth).delete(
         Uri.parse('${AppConfig.apiBaseUrl}/v1/users/me'),
-        headers: {
-          'Authorization': 'Bearer $token',
-          'Accept': 'application/json',
-        },
       );
 
       if (response.statusCode == 200) {

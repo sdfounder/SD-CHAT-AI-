@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 import '../config/app_config.dart';
 import '../database/local_database_service.dart';
 import 'auth_service.dart';
+import 'sd_api_http_client.dart';
 import 'sync_service.dart';
 import '../../shared/models/conversation.dart';
 import '../../shared/models/chat_message.dart';
@@ -17,16 +18,16 @@ class ChatApiService {
   ChatApiService._internal();
 
   final AuthService _auth = AuthService();
+  late final SdApiHttpClient _apiClient = SdApiHttpClient(authService: _auth);
   final LocalDatabaseService _db = LocalDatabaseService.instance;
   bool _lastFetchHadError = false;
 
   bool get lastFetchHadError => _lastFetchHadError;
 
-  Map<String, String> get _headers => {
-        'Content-Type': 'application/json',
-        'Accept': 'application/json',
-        'Authorization': 'Bearer ${_auth.accessToken ?? ""}',
-      };
+  Map<String, String> get _headers => _apiClient.buildHeaders(
+        method: 'GET',
+        includeJsonContentType: true,
+      );
 
   /// Récupération offline-first des conversations :
   /// 1. Retourne instantanément les conversations stockées en base locale SQLite (0ms wait).
@@ -94,9 +95,7 @@ class ChatApiService {
       '${AppConfig.apiBaseUrl}/v1/conversations?include_archived=$includeArchived',
     );
     try {
-      final response = await http.get(uri, headers: _headers).timeout(
-        const Duration(seconds: 15),
-      );
+      final response = await _apiClient.get(uri, headers: _headers, timeout: const Duration(seconds: 15));
       if (response.statusCode == 200) {
         final List<dynamic> list = jsonDecode(utf8.decode(response.bodyBytes));
         return list.map((item) => Conversation.fromJson(item)).toList();
@@ -129,9 +128,7 @@ class ChatApiService {
       '${AppConfig.apiBaseUrl}/v1/conversations/$conversationId',
     );
     try {
-      final response = await http.get(uri, headers: _headers).timeout(
-        const Duration(seconds: 8),
-      );
+      final response = await _apiClient.get(uri, headers: _headers, timeout: const Duration(seconds: 8));
       if (response.statusCode == 200) {
         final data = jsonDecode(utf8.decode(response.bodyBytes));
         final convJson = data['conversation'];
@@ -183,14 +180,14 @@ class ChatApiService {
     final uri = Uri.parse('${AppConfig.apiBaseUrl}/v1/conversations');
 
     try {
-      final response = await http.post(
+      final response = await _apiClient.post(
         uri,
-        headers: _headers,
         body: jsonEncode({
           'title': title,
           'model': model,
         }),
-      ).timeout(const Duration(seconds: 15));
+        timeout: const Duration(seconds: 15),
+      );
 
       if (response.statusCode == 201) {
         final data = jsonDecode(utf8.decode(response.bodyBytes));
@@ -287,11 +284,11 @@ class ChatApiService {
       if (isArchived != null) body['is_archived'] = isArchived;
       if (isPinned != null) body['is_pinned'] = isPinned;
 
-      final response = await http.patch(
+      final response = await _apiClient.patch(
         uri,
-        headers: _headers,
         body: jsonEncode(body),
-      ).timeout(const Duration(seconds: 15));
+        timeout: const Duration(seconds: 15),
+      );
       return response.statusCode == 200;
     } catch (e) {
       debugPrint('Exception updating conversation remotely: $e');
@@ -330,9 +327,7 @@ class ChatApiService {
       '${AppConfig.apiBaseUrl}/v1/conversations/$conversationId',
     );
     try {
-      final response = await http.delete(uri, headers: _headers).timeout(
-        const Duration(seconds: 8),
-      );
+      final response = await _apiClient.delete(uri, timeout: const Duration(seconds: 8));
       return response.statusCode == 204;
     } catch (e) {
       debugPrint('Exception deleting conversation remotely: $e');
@@ -358,9 +353,7 @@ class ChatApiService {
   Future<UserQuota?> fetchUserQuota() async {
     final uri = Uri.parse('${AppConfig.apiBaseUrl}/v1/quota');
     try {
-      final response = await http.get(uri, headers: _headers).timeout(
-        const Duration(seconds: 15),
-      );
+      final response = await _apiClient.get(uri, headers: _headers, timeout: const Duration(seconds: 15));
       if (response.statusCode == 200) {
         final data = jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
         return UserQuota.fromJson(data);
@@ -376,21 +369,41 @@ class ChatApiService {
     required String filePath,
     required String fileName,
     String? conversationId,
+    Uint8List? fileBytes,
+    String? mimeType,
+    bool? forceWebMode,
+    SdApiHttpClient? apiClient,
   }) async {
     final uri = Uri.parse('${AppConfig.apiBaseUrl}/v1/attachments/upload');
+    final client = apiClient ?? _apiClient;
+    final useWebBytes = (forceWebMode ?? kIsWeb) || fileBytes != null;
     try {
-      final request = http.MultipartRequest('POST', uri);
-      request.headers['Authorization'] = 'Bearer ${_auth.accessToken ?? ""}';
-      if (conversationId != null) {
-        request.fields['conversation_id'] = conversationId;
-      }
-      request.files.add(await http.MultipartFile.fromPath(
-        'file',
-        filePath,
-        filename: fileName,
-      ));
-
-      final streamedResponse = await request.send();
+      final streamedResponse = await client.sendStreamed(() async {
+        final request = http.MultipartRequest('POST', uri);
+        if (conversationId != null) {
+          request.fields['conversation_id'] = conversationId;
+        }
+        if (mimeType != null && mimeType.isNotEmpty) {
+          request.fields['mime_type'] = mimeType;
+        }
+        if (useWebBytes) {
+          if (fileBytes == null) {
+            throw Exception('Contenu binaire requis pour le téléversement Web.');
+          }
+          request.files.add(http.MultipartFile.fromBytes(
+            'file',
+            fileBytes,
+            filename: fileName,
+          ));
+        } else {
+          request.files.add(await http.MultipartFile.fromPath(
+            'file',
+            filePath,
+            filename: fileName,
+          ));
+        }
+        return request;
+      });
       final response = await http.Response.fromStream(streamedResponse);
 
       if (response.statusCode == 201) {
@@ -422,7 +435,7 @@ class ChatApiService {
   Future<bool> deleteAttachment(String attachmentId) async {
     final uri = Uri.parse('${AppConfig.apiBaseUrl}/v1/attachments/$attachmentId');
     try {
-      final response = await http.delete(uri, headers: _headers);
+      final response = await _apiClient.delete(uri);
       return response.statusCode == 200;
     } catch (e) {
       debugPrint('Exception deleting attachment: $e');
@@ -449,7 +462,7 @@ class ChatApiService {
     required void Function(String? messageId, String? title) onDone,
     required void Function(String error) onError,
   }) {
-    final client = http.Client();
+    final client = _apiClient.createRawClient();
     final handle = ChatStreamHandle(client);
     final userId = _auth.currentUserId ?? '';
 
@@ -484,15 +497,43 @@ class ChatApiService {
           body['attachment_ids'] = attachmentIds;
         }
 
-        final request = http.Request('POST', uri)
-          ..headers.addAll({
-            'Content-Type': 'application/json',
-            'Accept': 'text/event-stream',
-            'Authorization': 'Bearer ${_auth.accessToken ?? ""}',
-          })
-          ..body = jsonEncode(body);
+        if (kIsWeb &&
+            _auth.isWebCookieSession &&
+            (_auth.webCsrfToken == null || _auth.webCsrfToken!.isEmpty)) {
+          await _auth.restoreWebSession();
+        }
 
-        final streamedResponse = await client.send(request);
+        http.Request buildStreamRequest() {
+          return http.Request('POST', uri)
+            ..headers.addAll(_apiClient.buildHeaders(
+              method: 'POST',
+              extraHeaders: const {'Accept': 'text/event-stream'},
+              includeJsonContentType: true,
+            ))
+            ..body = jsonEncode(body);
+        }
+
+        var streamedResponse = await client.send(buildStreamRequest());
+        if (kIsWeb && streamedResponse.statusCode == 403 && _auth.isWebCookieSession) {
+          final errBytes = await streamedResponse.stream.toBytes();
+          final errBody = utf8.decode(errBytes, allowMalformed: true);
+          if (SdApiHttpClient.isCsrfRejectionBody(errBody) &&
+              await _auth.restoreWebSession()) {
+            streamedResponse = await client.send(buildStreamRequest());
+          } else {
+            streamedResponse = http.StreamedResponse(
+              Stream<List<int>>.value(errBytes),
+              streamedResponse.statusCode,
+              headers: streamedResponse.headers,
+              reasonPhrase: streamedResponse.reasonPhrase,
+              contentLength: errBytes.length,
+              request: streamedResponse.request,
+            );
+          }
+        }
+        if (kIsWeb && streamedResponse.statusCode == 401 && _auth.isWebCookieSession) {
+          _auth.handleWebUnauthorized();
+        }
 
         if (streamedResponse.statusCode != 200) {
           if (!handle.isCancelled) {

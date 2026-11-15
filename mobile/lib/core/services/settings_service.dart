@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:convert';
-import 'package:http/http.dart' as http;
 import '../config/app_config.dart';
 import 'auth_service.dart';
+import 'sd_api_http_client.dart';
 
 class SettingsService extends ChangeNotifier {
   static final SettingsService _instance = SettingsService._internal();
@@ -149,17 +149,14 @@ class SettingsService extends ChangeNotifier {
 
   /// Synchronise les préférences de manière transparente vers le profil cloud Supabase
   Future<void> _syncPreferencesToCloud() async {
-    final token = AuthService().accessToken;
-    if (token == null || token.isEmpty) return;
+    final auth = AuthService();
+    final token = auth.accessToken;
+    if (!auth.isWebCookieSession && (token == null || token.isEmpty)) return;
 
     try {
       final url = Uri.parse('${AppConfig.apiBaseUrl}/v1/profile');
-      await http.patch(
+      await SdApiHttpClient(authService: auth).patch(
         url,
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer $token',
-        },
         body: jsonEncode({
           'preferences': {
             'theme': _themeMode == ThemeMode.light ? 'light' : (_themeMode == ThemeMode.system ? 'system' : 'dark'),

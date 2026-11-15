@@ -8,6 +8,8 @@ import 'package:url_launcher/url_launcher.dart';
 import '../config/app_config.dart';
 import '../database/local_database_service.dart';
 import '../security/pkce_helper.dart';
+import 'web_http_client_stub.dart'
+    if (dart.library.html) 'web_http_client_web.dart';
 
 class AuthService extends ChangeNotifier {
   static final AuthService _instance = AuthService._internal();
@@ -30,7 +32,13 @@ class AuthService extends ChangeNotifier {
   User? _devUser;
   String? _persistedToken;
 
+  // État de session cookie Web SD ID (strictement en mémoire, jamais persisté)
+  String? _webCsrfToken;
+  bool _isWebCookieSession = false;
+
   bool get isInitialized => _isInitialized;
+  String? get webCsrfToken => _webCsrfToken;
+  bool get isWebCookieSession => _isWebCookieSession;
 
   User? get currentUser {
     // 1. Priorité à la session Supabase active (ex: Google Auth)
@@ -57,6 +65,9 @@ class AuthService extends ChangeNotifier {
       currentUser?.userMetadata?['avatar_url'] as String?;
 
   String? get accessToken {
+    if (_isWebCookieSession) {
+      return null;
+    }
     // 1. Token Supabase si session active
     if (_isInitialized && _supabase != null && _supabase!.auth.currentSession != null) {
       final token = _supabase!.auth.currentSession?.accessToken;
@@ -68,6 +79,9 @@ class AuthService extends ChangeNotifier {
     }
     if (_devUser != null) {
       return 'dev-token-${_devUser!.id}';
+    }
+    if (kIsWeb) {
+      return null;
     }
     return 'dev-token-00000000-0000-0000-0000-000000000001';
   }
@@ -99,8 +113,73 @@ class AuthService extends ChangeNotifier {
     // Restauration de la session persistante locale
     await _restorePersistedSession();
 
+    // Restauration de session Web par cookie HttpOnly SD ID (sans jamais lire ni stocker de JWT)
+    if (kIsWeb && currentUser == null) {
+      await restoreWebSession();
+    }
+
     _isInitialized = true;
     notifyListeners();
+  }
+
+  /// Restaure ou rafraîchit la session Web SD ID et le jeton CSRF en mémoire.
+  Future<bool> restoreWebSession({
+    http.Client Function()? clientFactory,
+    bool forceWeb = false,
+  }) async {
+    if (!kIsWeb && !forceWeb) return false;
+    final client = (clientFactory ?? createPlatformHttpClient)();
+    try {
+      final uri = Uri.parse('${AppConfig.apiBaseUrl}/v1/auth/sd-id/session');
+      final response = await client
+          .get(uri, headers: {'Accept': 'application/json'})
+          .timeout(const Duration(seconds: 10));
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body) as Map<String, dynamic>;
+        final userMap = data['user'] as Map<String, dynamic>?;
+        final csrf = data['csrf_token'] as String?;
+        if (data['authenticated'] == true && userMap != null) {
+          _devUser = User(
+            id: userMap['id']?.toString() ?? '',
+            appMetadata: const {},
+            userMetadata: {
+              'full_name': userMap['full_name'] ?? 'Utilisateur SD',
+              if (userMap['role'] != null) 'role': userMap['role'],
+              if (userMap['tier'] != null) 'tier': userMap['tier'],
+            },
+            aud: 'authenticated',
+            createdAt: DateTime.now().toIso8601String(),
+            email: userMap['email']?.toString(),
+          );
+          _persistedToken = null;
+          _isWebCookieSession = true;
+          _webCsrfToken = (csrf != null && csrf.isNotEmpty) ? csrf : null;
+          notifyListeners();
+          return true;
+        }
+      }
+      if (response.statusCode == 401 || response.statusCode == 403) {
+        handleWebUnauthorized();
+      }
+      return false;
+    } catch (e) {
+      debugPrint('[AuthService] Restauration session Web impossible: ${e.runtimeType}');
+      return false;
+    } finally {
+      client.close();
+    }
+  }
+
+  void handleWebUnauthorized() {
+    final changed = _isWebCookieSession || _webCsrfToken != null || _devUser != null;
+    _webCsrfToken = null;
+    if (_isWebCookieSession) {
+      _devUser = null;
+    }
+    _isWebCookieSession = false;
+    if (changed) {
+      notifyListeners();
+    }
   }
 
   /// Restaure la session depuis le stockage sécurisé (avec migration depuis SharedPreferences)
@@ -446,6 +525,8 @@ class AuthService extends ChangeNotifier {
     String name = 'Utilisateur SD (Dev)',
   }) async {
     final token = 'dev-token-$id';
+    _isWebCookieSession = false;
+    _webCsrfToken = null;
     _devUser = User(
       id: id,
       appMetadata: {},
@@ -467,8 +548,41 @@ class AuthService extends ChangeNotifier {
   }
 
   /// Déconnexion volontaire explicite (efface la session locale et distante)
-  Future<void> signOut() async {
+  Future<void> signOut({
+    http.Client Function()? clientFactory,
+    bool forceWeb = false,
+  }) async {
     final leavingUserId = currentUserId;
+    if ((kIsWeb || forceWeb) && (_isWebCookieSession || _webCsrfToken != null)) {
+      final logoutUri = Uri.parse('${AppConfig.apiBaseUrl}/v1/auth/sd-id/logout');
+      final client = (clientFactory ?? createPlatformHttpClient)();
+      try {
+        final headers = <String, String>{
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+          if (_webCsrfToken != null && _webCsrfToken!.isNotEmpty)
+            'X-CSRF-Token': _webCsrfToken!,
+        };
+        var resp = await client.post(logoutUri, headers: headers, body: jsonEncode({}));
+        if (resp.statusCode == 403) {
+          final refreshed = await restoreWebSession(
+            clientFactory: clientFactory,
+            forceWeb: forceWeb,
+          );
+          if (refreshed && _webCsrfToken != null && _webCsrfToken!.isNotEmpty) {
+            headers['X-CSRF-Token'] = _webCsrfToken!;
+            await client.post(logoutUri, headers: headers, body: jsonEncode({}));
+          }
+        }
+      } catch (e) {
+        debugPrint('[AuthService] Erreur logout Web: ${e.runtimeType}');
+      } finally {
+        client.close();
+      }
+    }
+
+    _webCsrfToken = null;
+    _isWebCookieSession = false;
     _devUser = null;
     _persistedToken = null;
 

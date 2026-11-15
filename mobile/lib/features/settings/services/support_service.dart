@@ -3,12 +3,14 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import '../../../core/config/app_config.dart';
-import '../../../core/services/auth_service.dart';
+import '../../../core/services/sd_api_http_client.dart';
 
 class SupportService {
   static final SupportService instance = SupportService._internal();
   factory SupportService() => instance;
   SupportService._internal();
+
+  final SdApiHttpClient _apiClient = SdApiHttpClient();
 
   /// Envoie un rapport de bug, suggestion ou question au support SD
   Future<bool> submitFeedback({
@@ -18,17 +20,7 @@ class SupportService {
     String? email,
     Map<String, dynamic>? deviceInfo,
   }) async {
-    final token = AuthService().accessToken;
-
     try {
-      final headers = <String, String>{
-        'Content-Type': 'application/json',
-        'Accept': 'application/json',
-      };
-      if (token != null && token.isNotEmpty) {
-        headers['Authorization'] = 'Bearer $token';
-      }
-
       final body = <String, dynamic>{
         'category': category,
         'subject': subject,
@@ -41,13 +33,12 @@ class SupportService {
         body['device_info'] = deviceInfo;
       }
 
-      final response = await http.post(
+      final response = await _apiClient.post(
         Uri.parse('${AppConfig.apiBaseUrl}/v1/support/feedback'),
-        headers: headers,
         body: jsonEncode(body),
       );
 
-      return response.statusCode == 200;
+      return response.statusCode == 200 || response.statusCode == 201;
     } catch (e) {
       debugPrint('Error submitFeedback: $e');
       return false;

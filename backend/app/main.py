@@ -19,17 +19,19 @@ app = FastAPI(
     redoc_url="/redoc" if settings.environment != "production" else None,
 )
 
-# Limiteur de débit contre les abus et le déni de service (DoS)
+# Limiteur de débit et protection CSRF
 from app.core.rate_limiter import RateLimitMiddleware
+from app.core.security import CSRFProtectionMiddleware
 app.add_middleware(RateLimitMiddleware)
+app.add_middleware(CSRFProtectionMiddleware)
 
-# Configuration CORS sécurisée pour Flutter mobile et web
+# Configuration CORS sécurisée pour Flutter mobile et web (couche externe)
 is_wildcard = "*" in settings.cors_origins
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,
     allow_credentials=not is_wildcard,
-    allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["*"],
 )
 

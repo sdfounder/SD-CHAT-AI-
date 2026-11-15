@@ -10,7 +10,13 @@ from pydantic import BaseModel, Field, field_validator
 
 from app.core.config import settings
 from app.core.sd_id_oidc import sd_id_oidc_client
-from app.core.security import AuthenticatedUser, get_current_user
+from app.core.security import (
+    AuthenticatedUser,
+    _extract_request_origin,
+    _get_allowed_csrf_origins,
+    generate_csrf_token,
+    get_current_user,
+)
 from app.services.auth_service import AuthService
 
 logger = logging.getLogger(__name__)
@@ -27,6 +33,16 @@ def _set_session_cookie(response: Response, token: str, secure: bool) -> None:
         key=settings.sd_chat_session_cookie_name,
         value=token,
         httponly=True,
+        secure=secure,
+        samesite="lax",
+        max_age=30 * 24 * 3600,
+        path="/",
+    )
+    csrf_token = generate_csrf_token(token)
+    response.set_cookie(
+        key=settings.sd_chat_csrf_cookie_name,
+        value=csrf_token,
+        httponly=False,
         secure=secure,
         samesite="lax",
         max_age=30 * 24 * 3600,
@@ -232,9 +248,15 @@ def sso_sd_id_web_callback(
 
 
 @router.get("/sd-id/session")
-def sso_sd_id_session(current_user: AuthenticatedUser = Depends(get_current_user)):
-    """Vérifie la session active (cookie HttpOnly Web ou Bearer Android) sans exposer de secrets."""
-    return {
+def sso_sd_id_session(
+    request: Request,
+    response: Response,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """Vérifie la session active (cookie HttpOnly Web ou Bearer Android) et fournit un jeton CSRF sans exposer le JWT."""
+    auth_header = request.headers.get("authorization")
+    cookie_token = request.cookies.get(settings.sd_chat_session_cookie_name)
+    payload = {
         "authenticated": True,
         "user": {
             "id": current_user.id,
@@ -244,16 +266,50 @@ def sso_sd_id_session(current_user: AuthenticatedUser = Depends(get_current_user
             "tier": current_user.tier,
         },
     }
+    if not auth_header and cookie_token:
+        request_origin = _extract_request_origin(request)
+        if not request_origin or request_origin not in _get_allowed_csrf_origins():
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Origine non autorisée.",
+            )
+        csrf_token = generate_csrf_token(cookie_token)
+        response.set_cookie(
+            key=settings.sd_chat_csrf_cookie_name,
+            value=csrf_token,
+            httponly=False,
+            secure=_is_secure_request(request),
+            samesite="lax",
+            max_age=30 * 24 * 3600,
+            path="/",
+        )
+        payload["csrf_token"] = csrf_token
+    return payload
 
 
 @router.post("/sd-id/logout")
 def sso_sd_id_logout(
+    request: Request,
     response: Response,
     data: Optional[SdIdLogoutRequest] = None,
 ):
-    """Déconnexion locale (suppression cookie HttpOnly) + révocation centrale best-effort SD ID."""
+    """Déconnexion locale (suppression cookie HttpOnly et CSRF) + révocation centrale best-effort SD ID."""
     revoked = False
     if data and data.token:
         revoked = sd_id_oidc_client.revoke_token(data.token)
-    response.delete_cookie(settings.sd_chat_session_cookie_name, path="/")
+    secure_cookie = _is_secure_request(request)
+    response.delete_cookie(
+        settings.sd_chat_session_cookie_name,
+        path="/",
+        httponly=True,
+        secure=secure_cookie,
+        samesite="lax",
+    )
+    response.delete_cookie(
+        settings.sd_chat_csrf_cookie_name,
+        path="/",
+        httponly=False,
+        secure=secure_cookie,
+        samesite="lax",
+    )
     return {"status": "success", "revoked_central": revoked}

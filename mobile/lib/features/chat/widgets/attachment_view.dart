@@ -1,9 +1,10 @@
 import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:http/http.dart' as http;
 import '../../../core/theme/sd_chat_colors.dart';
 import '../../../core/services/auth_service.dart';
 import '../../../core/services/chat_api_service.dart';
+import '../../../core/services/sd_api_http_client.dart';
 import '../../../shared/models/chat_attachment.dart';
 
 class MessageAttachmentsView extends StatelessWidget {
@@ -60,7 +61,7 @@ class MessageAttachmentsView extends StatelessWidget {
       if (auth.accessToken != null) 'Authorization': 'Bearer ${auth.accessToken}',
     };
 
-    if (att.localPath != null && File(att.localPath!).existsSync()) {
+    if (!kIsWeb && att.localPath != null && File(att.localPath!).existsSync()) {
       imageWidget = Image.file(
         File(att.localPath!),
         fit: BoxFit.cover,
@@ -261,7 +262,7 @@ class MessageAttachmentsView extends StatelessWidget {
               panEnabled: true,
               minScale: 0.5,
               maxScale: 4.0,
-              child: att.localPath != null && File(att.localPath!).existsSync()
+              child: !kIsWeb && att.localPath != null && File(att.localPath!).existsSync()
                   ? Image.file(File(att.localPath!))
                   : Image.network(
                       ChatApiService().getAttachmentUrl(att.id),
@@ -312,17 +313,14 @@ class _TextFileViewerSheetState extends State<_TextFileViewerSheet> {
 
   Future<void> _loadFileContent() async {
     try {
-      if (widget.attachment.localPath != null &&
+      if (!kIsWeb &&
+          widget.attachment.localPath != null &&
           File(widget.attachment.localPath!).existsSync()) {
         final text = await File(widget.attachment.localPath!).readAsString();
         if (mounted) setState(() => _content = text);
       } else {
         final url = ChatApiService().getAttachmentUrl(widget.attachment.id);
-        final token = AuthService().accessToken;
-        final response = await http.get(
-          Uri.parse(url),
-          headers: {if (token != null) 'Authorization': 'Bearer $token'},
-        );
+        final response = await SdApiHttpClient().get(Uri.parse(url));
         if (response.statusCode == 200) {
           if (mounted) setState(() => _content = response.body);
         } else {

@@ -1,8 +1,8 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
-import 'package:http/http.dart' as http;
 import '../../../core/config/app_config.dart';
 import '../../../core/services/auth_service.dart';
+import '../../../core/services/sd_api_http_client.dart';
 
 class SharedLinkItem {
   final String id;
@@ -44,18 +44,21 @@ class ShareService {
   factory ShareService() => instance;
   ShareService._internal();
 
+  final SdApiHttpClient _apiClient = SdApiHttpClient();
+
+  bool _hasActiveSession() {
+    final auth = AuthService();
+    final token = auth.accessToken;
+    return auth.isWebCookieSession || (token != null && token.isNotEmpty);
+  }
+
   /// Crée un lien de partage public pour une conversation
   Future<Map<String, dynamic>?> createShareLink(String conversationId) async {
-    final token = AuthService().accessToken;
-    if (token == null || token.isEmpty) return null;
+    if (!_hasActiveSession()) return null;
 
     try {
-      final response = await http.post(
+      final response = await _apiClient.post(
         Uri.parse('${AppConfig.apiBaseUrl}/v1/conversations/$conversationId/share'),
-        headers: {
-          'Authorization': 'Bearer $token',
-          'Accept': 'application/json',
-        },
       );
 
       if (response.statusCode == 200) {
@@ -70,16 +73,11 @@ class ShareService {
 
   /// Récupère la liste de tous les liens partagés créés par l'utilisateur
   Future<List<SharedLinkItem>> fetchSharedLinks() async {
-    final token = AuthService().accessToken;
-    if (token == null || token.isEmpty) return [];
+    if (!_hasActiveSession()) return [];
 
     try {
-      final response = await http.get(
+      final response = await _apiClient.get(
         Uri.parse('${AppConfig.apiBaseUrl}/v1/conversations/shared/links'),
-        headers: {
-          'Authorization': 'Bearer $token',
-          'Accept': 'application/json',
-        },
       );
 
       if (response.statusCode == 200) {
@@ -95,16 +93,11 @@ class ShareService {
 
   /// Révoque l'accès à un lien partagé
   Future<bool> revokeSharedLink(String shareId) async {
-    final token = AuthService().accessToken;
-    if (token == null || token.isEmpty) return false;
+    if (!_hasActiveSession()) return false;
 
     try {
-      final response = await http.delete(
+      final response = await _apiClient.delete(
         Uri.parse('${AppConfig.apiBaseUrl}/v1/conversations/shared/$shareId'),
-        headers: {
-          'Authorization': 'Bearer $token',
-          'Accept': 'application/json',
-        },
       );
 
       return response.statusCode == 200;

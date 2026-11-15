@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
@@ -312,9 +313,7 @@ class _ChatInputBarState extends State<ChatInputBar> with SingleTickerProviderSt
       );
       if (picked == null) return;
 
-      final file = File(picked.path);
-      final size = await file.length();
-
+      final size = await picked.length();
       if (size > _maxFileSizeBytes) {
         _showFeedbackSnackbar(
           'L\'image dépasse la taille maximale autorisée de 10 Mo.',
@@ -323,13 +322,28 @@ class _ChatInputBarState extends State<ChatInputBar> with SingleTickerProviderSt
         return;
       }
 
-      final fileName = picked.name.isNotEmpty ? picked.name : 'image_${DateTime.now().millisecondsSinceEpoch}.jpg';
+      Uint8List? fileBytes;
+      if (kIsWeb) {
+        fileBytes = await picked.readAsBytes();
+        if (fileBytes.isEmpty) {
+          _showFeedbackSnackbar(
+            'Impossible de lire le contenu de l\'image sélectionnée.',
+            isError: true,
+          );
+          return;
+        }
+      }
+
+      final fileName = picked.name.isNotEmpty
+          ? picked.name
+          : 'image_${DateTime.now().millisecondsSinceEpoch}.jpg';
       _uploadAndAddAttachment(
-        filePath: picked.path,
+        filePath: kIsWeb ? '' : picked.path,
         fileName: fileName,
         fileType: 'image',
         mimeType: picked.mimeType ?? 'image/jpeg',
         fileSizeBytes: size,
+        fileBytes: fileBytes,
       );
     } catch (e) {
       _showFeedbackSnackbar('Erreur lors de la sélection de l\'image: $e', isError: true);
@@ -346,10 +360,28 @@ class _ChatInputBarState extends State<ChatInputBar> with SingleTickerProviderSt
 
       if (result.isEmpty) return;
       final pickedFile = result.first;
-      final path = pickedFile.path;
-      if (path == null) return;
 
-      final size = pickedFile.lengthSync() ?? (await File(path).length());
+      String path = '';
+      Uint8List? fileBytes;
+      int size;
+
+      if (kIsWeb) {
+        fileBytes = await pickedFile.readAsBytes();
+        if (fileBytes.isEmpty) {
+          _showFeedbackSnackbar(
+            'Impossible de lire le contenu du fichier sélectionné.',
+            isError: true,
+          );
+          return;
+        }
+        size = pickedFile.lengthSync() ?? fileBytes.length;
+      } else {
+        final localPath = pickedFile.path;
+        if (localPath == null) return;
+        path = localPath;
+        size = pickedFile.lengthSync() ?? (await File(localPath).length());
+      }
+
       if (size > _maxFileSizeBytes) {
         _showFeedbackSnackbar(
           'Le fichier texte dépasse la taille maximale autorisée de 10 Mo.',
@@ -365,6 +397,7 @@ class _ChatInputBarState extends State<ChatInputBar> with SingleTickerProviderSt
         fileType: 'text',
         mimeType: 'text/plain',
         fileSizeBytes: size,
+        fileBytes: fileBytes,
       );
     } catch (e) {
       _showFeedbackSnackbar('Erreur lors de la sélection du fichier: $e', isError: true);
@@ -378,6 +411,7 @@ class _ChatInputBarState extends State<ChatInputBar> with SingleTickerProviderSt
     required String fileType,
     required String mimeType,
     required int fileSizeBytes,
+    Uint8List? fileBytes,
   }) async {
     // Création d'un élément local temporaire
     final tempAttachment = ChatAttachment(
@@ -389,7 +423,7 @@ class _ChatInputBarState extends State<ChatInputBar> with SingleTickerProviderSt
       mimeType: mimeType,
       fileSizeBytes: fileSizeBytes,
       createdAt: DateTime.now(),
-      localPath: filePath,
+      localPath: kIsWeb ? null : (filePath.isNotEmpty ? filePath : null),
       isUploading: true,
       hasError: false,
     );
@@ -403,6 +437,8 @@ class _ChatInputBarState extends State<ChatInputBar> with SingleTickerProviderSt
         filePath: filePath,
         fileName: fileName,
         conversationId: widget.conversationId,
+        fileBytes: fileBytes,
+        mimeType: mimeType,
       );
 
       if (!mounted) return;

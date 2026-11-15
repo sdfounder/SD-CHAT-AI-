@@ -75,6 +75,7 @@ class Settings(BaseSettings):
         ]
     )
     sd_chat_session_cookie_name: str = Field(default="sd_chat_session")
+    sd_chat_csrf_cookie_name: str = Field(default="sd_chat_csrf")
     sd_id_tx_cookie_name: str = Field(default="sd_chat_sd_id_tx")
 
 

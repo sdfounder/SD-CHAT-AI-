@@ -1,9 +1,9 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
-import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
 import '../config/app_config.dart';
 import 'auth_service.dart';
+import 'sd_api_http_client.dart';
 
 class SubscriptionDetails {
   final String userId;
@@ -53,18 +53,13 @@ class BillingService {
   BillingService._internal();
 
   final AuthService _auth = AuthService();
-
-  Map<String, String> get _headers => {
-        'Content-Type': 'application/json',
-        'Accept': 'application/json',
-        'Authorization': 'Bearer ${_auth.accessToken ?? ""}',
-      };
+  late final SdApiHttpClient _apiClient = SdApiHttpClient(authService: _auth);
 
   /// Récupérer l'état de l'abonnement Stripe depuis le backend
   Future<SubscriptionDetails?> fetchSubscriptionDetails() async {
     final uri = Uri.parse('${AppConfig.apiBaseUrl}/v1/billing/subscription');
     try {
-      final response = await http.get(uri, headers: _headers);
+      final response = await _apiClient.get(uri);
       if (response.statusCode == 200) {
         final data = jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
         return SubscriptionDetails.fromJson(data);
@@ -85,9 +80,8 @@ class BillingService {
   }) async {
     final uri = Uri.parse('${AppConfig.apiBaseUrl}/v1/billing/checkout');
     try {
-      final response = await http.post(
+      final response = await _apiClient.post(
         uri,
-        headers: _headers,
         body: jsonEncode({
           'price_id': ?priceId,
           'success_url': ?successUrl,
@@ -111,9 +105,8 @@ class BillingService {
   Future<String?> createPortalSession({String? returnUrl}) async {
     final uri = Uri.parse('${AppConfig.apiBaseUrl}/v1/billing/portal');
     try {
-      final response = await http.post(
+      final response = await _apiClient.post(
         uri,
-        headers: _headers,
         body: jsonEncode({
           'return_url': ?returnUrl,
         }),

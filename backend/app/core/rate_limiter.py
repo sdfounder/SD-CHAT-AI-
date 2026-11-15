@@ -94,9 +94,10 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         if path in ("/", "/api/v1/health", "/docs", "/redoc", "/openapi.json") or path.startswith("/admin"):
             return await call_next(request)
 
-        # Identifier le client (IP de connexion ou en-tête de proxy de confiance)
+        # Identifier le client (Cloudflare CF-Connecting-IP, X-Forwarded-For ou IP directe)
+        cf_ip = request.headers.get("CF-Connecting-IP")
         forwarded = request.headers.get("X-Forwarded-For")
-        client_ip = forwarded.split(",")[0].strip() if forwarded else (request.client.host if request.client else "unknown")
+        client_ip = cf_ip.strip() if cf_ip else (forwarded.split(",")[0].strip() if forwarded else (request.client.host if request.client else "unknown"))
 
         allowed, retry_after = rate_limiter.is_allowed(client_ip, path)
         if not allowed:

@@ -4,6 +4,7 @@ import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
 import '../../../core/config/app_config.dart';
 import '../../../core/services/auth_service.dart';
+import '../../../core/services/sd_api_http_client.dart';
 
 class ProfileService {
   static final ProfileService instance = ProfileService._internal();
@@ -11,18 +12,20 @@ class ProfileService {
   ProfileService._internal();
 
   final ImagePicker _picker = ImagePicker();
+  final SdApiHttpClient _apiClient = SdApiHttpClient();
+
+  bool _hasActiveSession() {
+    final auth = AuthService();
+    final token = auth.accessToken;
+    return auth.isWebCookieSession || (token != null && token.isNotEmpty);
+  }
 
   Future<Map<String, dynamic>?> fetchProfile() async {
-    final token = AuthService().accessToken;
-    if (token == null || token.isEmpty) return null;
+    if (!_hasActiveSession()) return null;
 
     try {
-      final response = await http.get(
+      final response = await _apiClient.get(
         Uri.parse('${AppConfig.apiBaseUrl}/v1/profile'),
-        headers: {
-          'Authorization': 'Bearer $token',
-          'Accept': 'application/json',
-        },
       );
 
       if (response.statusCode == 200) {
@@ -38,20 +41,15 @@ class ProfileService {
   }
 
   Future<bool> updateProfile({String? fullName, Map<String, dynamic>? preferences}) async {
-    final token = AuthService().accessToken;
-    if (token == null || token.isEmpty) return false;
+    if (!_hasActiveSession()) return false;
 
     try {
       final body = <String, dynamic>{};
       if (fullName != null) body['full_name'] = fullName;
       if (preferences != null) body['preferences'] = preferences;
 
-      final response = await http.patch(
+      final response = await _apiClient.patch(
         Uri.parse('${AppConfig.apiBaseUrl}/v1/profile'),
-        headers: {
-          'Authorization': 'Bearer $token',
-          'Content-Type': 'application/json',
-        },
         body: jsonEncode(body),
       );
 
@@ -78,23 +76,20 @@ class ProfileService {
   }
 
   Future<String?> uploadAvatar(XFile file) async {
-    final token = AuthService().accessToken;
-    if (token == null || token.isEmpty) return null;
+    if (!_hasActiveSession()) return null;
 
     try {
       final uri = Uri.parse('${AppConfig.apiBaseUrl}/v1/profile/avatar');
-      final request = http.MultipartRequest('POST', uri);
-      request.headers['Authorization'] = 'Bearer $token';
-
       final bytes = await file.readAsBytes();
-      final multipartFile = http.MultipartFile.fromBytes(
-        'file',
-        bytes,
-        filename: file.name.isNotEmpty ? file.name : 'avatar.jpg',
-      );
-      request.files.add(multipartFile);
-
-      final streamedResponse = await request.send();
+      final streamedResponse = await _apiClient.sendStreamed(() {
+        final request = http.MultipartRequest('POST', uri);
+        request.files.add(http.MultipartFile.fromBytes(
+          'file',
+          bytes,
+          filename: file.name.isNotEmpty ? file.name : 'avatar.jpg',
+        ));
+        return request;
+      });
       final response = await http.Response.fromStream(streamedResponse);
 
       if (response.statusCode == 200) {
