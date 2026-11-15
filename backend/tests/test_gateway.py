@@ -107,7 +107,7 @@ def test_router_plan_candidate_safety():
 
 def test_admin_gateway_endpoints():
     """Vérifie la supervision du SD AI Gateway via les endpoints administrateur."""
-    admin_token = create_admin_access_token("6e887b6b-3339-4297-89e0-d3ec2658a83a", "sekoudiaby433@gmail.com")
+    admin_token = create_admin_access_token("a16a6379-d44a-4f02-9183-99fa6de9d4a7", "sekoudiaby433@gmail.com")
     admin_headers = {"Authorization": f"Bearer {admin_token}"}
 
     # 1. Statut Gateway

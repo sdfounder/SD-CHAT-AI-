@@ -453,3 +453,28 @@ class ModelsCatalog:
     def list_all_models_for_admin(cls) -> List[Dict[str, Any]]:
         """Retourne la totalité du catalogue (actifs et non disponibles) pour l'administration."""
         return list(cls.CATALOG.values())
+
+    @classmethod
+    def calculate_cost(cls, model_id: str, prompt_tokens: int, completion_tokens: int) -> float:
+        """Calcule le coût estimé USD selon les tarifs officiels configurés."""
+        info = cls.get_model_info(model_id)
+        if not info:
+            return 0.0
+        in_rate = info.get("cost_input_per_million", 0.0)
+        out_rate = info.get("cost_output_per_million", 0.0)
+        cost = (prompt_tokens * in_rate / 1_000_000.0) + (completion_tokens * out_rate / 1_000_000.0)
+        return round(cost, 6)
+
+    @classmethod
+    def get_pricing_info(cls, model_id: str) -> Dict[str, Any]:
+        """Retourne la structure de tarification détaillée avec date d'effet."""
+        info = cls.get_model_info(model_id) or {}
+        has_pricing = info.get("cost_input_per_million") is not None and info.get("cost_output_per_million") is not None and (info.get("cost_input_per_million") > 0 or info.get("cost_output_per_million") > 0)
+        return {
+            "model_id": info.get("model_id", model_id),
+            "cost_input_per_million": info.get("cost_input_per_million", 0.0),
+            "cost_output_per_million": info.get("cost_output_per_million", 0.0),
+            "currency": "USD",
+            "effective_date": info.get("verified_at", "2026-09-24T00:00:00Z"),
+            "has_pricing": has_pricing,
+        }

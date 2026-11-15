@@ -41,6 +41,9 @@ class ProviderCircuitBreaker:
     def get_state(self, provider: str) -> str:
         return self._get_state(provider)["state"]
 
+    def get_last_error(self, provider: str) -> Optional[str]:
+        return self._get_state(provider).get("last_error")
+
     def is_available(self, provider: str) -> bool:
         s = self._get_state(provider)
         if s["manually_disabled"]:

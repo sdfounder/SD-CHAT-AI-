@@ -124,11 +124,17 @@ class ProviderRouter:
         last_error = None
         executed_candidate = None
         fallback_used = False
+        previous_fallback_reason = None
 
         for idx, cand in enumerate(candidates):
+            attempt_number = idx + 1
             p_name = cand["provider"]
             m_name = cand["model"]
             is_fallback = (idx > 0)
+            attempt_start_time = time.time()
+            ttft_recorded = False
+            ttft_ms = 0
+            attempt_tokens_output = 0
 
             # Vérification circuit breaker & credentials
             provider_inst = self.get_provider_instance(p_name)
@@ -137,11 +143,47 @@ class ProviderRouter:
 
             status_info = provider_inst.get_provider_status()
             if not status_info.get("is_configured"):
-                # Provider sans clé API -> on passe immédiatement au suivant
+                # Provider sans clé API configurée -> journaliser et passer au suivant
+                self._record_metrics_safe(
+                    conversation_id=conversation_id,
+                    user_id=user_id,
+                    user_tier=user_plan,
+                    provider=p_name,
+                    model=m_name,
+                    prompt_tokens=len(str(messages)) // 4,
+                    completion_tokens=0,
+                    latency_ms=0,
+                    ttft_ms=0,
+                    status="unconfigured",
+                    error_message=f"Fournisseur {p_name} non configuré (clé API absente)",
+                    request_id=request_id,
+                    attempt_number=attempt_number,
+                    is_fallback=is_fallback,
+                    fallback_reason=previous_fallback_reason,
+                    error_category="configuration_missing",
+                )
                 continue
 
             if not circuit_breaker.is_available(p_name):
                 logger.warning("Provider %s écarté par le circuit breaker.", p_name)
+                self._record_metrics_safe(
+                    conversation_id=conversation_id,
+                    user_id=user_id,
+                    user_tier=user_plan,
+                    provider=p_name,
+                    model=m_name,
+                    prompt_tokens=len(str(messages)) // 4,
+                    completion_tokens=0,
+                    latency_ms=0,
+                    ttft_ms=0,
+                    status="circuit_open",
+                    error_message=f"Circuit ouvert pour {p_name}",
+                    request_id=request_id,
+                    attempt_number=attempt_number,
+                    is_fallback=is_fallback,
+                    fallback_reason=previous_fallback_reason,
+                    error_category="circuit_breaker",
+                )
                 continue
 
             # Tentative d'exécution
@@ -155,6 +197,7 @@ class ProviderRouter:
                 yield {
                     "type": "init",
                     "request_id": request_id,
+                    "attempt_number": attempt_number,
                     "provider": p_name,
                     "model": m_name,
                     "fallback_used": is_fallback,
@@ -170,23 +213,86 @@ class ProviderRouter:
 
                 async for token in stream_gen:
                     if not ttft_recorded:
-                        ttft_ms = int((time.time() - start_time) * 1000)
+                        ttft_ms = int((time.time() - attempt_start_time) * 1000)
                         ttft_recorded = True
                     yielded_any_token = True
-                    total_tokens_output += 1
+                    attempt_tokens_output += 1
                     yield {"type": "token", "content": token}
 
                 # Succès complet de génération
+                attempt_duration_ms = int((time.time() - attempt_start_time) * 1000)
                 circuit_breaker.record_success(p_name)
                 executed_candidate = cand
+                p_tok = len(str(messages)) // 4
+                c_tok = attempt_tokens_output
+
+                # Enregistrement de la tentative réussie
+                self._record_metrics_safe(
+                    conversation_id=conversation_id,
+                    user_id=user_id,
+                    user_tier=user_plan,
+                    provider=p_name,
+                    model=m_name,
+                    prompt_tokens=p_tok,
+                    completion_tokens=c_tok,
+                    latency_ms=attempt_duration_ms,
+                    ttft_ms=ttft_ms,
+                    status="success",
+                    error_message=None,
+                    request_id=request_id,
+                    attempt_number=attempt_number,
+                    is_fallback=is_fallback,
+                    fallback_reason=previous_fallback_reason,
+                    http_status_code=200,
+                )
+
+                total_duration_ms = int((time.time() - start_time) * 1000)
+                yield {
+                    "type": "done",
+                    "request_id": request_id,
+                    "attempt_number": attempt_number,
+                    "provider": p_name,
+                    "model": m_name,
+                    "fallback_used": fallback_used,
+                    "prompt_tokens": p_tok,
+                    "completion_tokens": c_tok,
+                    "total_tokens": p_tok + c_tok,
+                    "latency_ms": total_duration_ms,
+                    "ttft_ms": ttft_ms,
+                }
                 break
 
             except Exception as exc:
+                attempt_duration_ms = int((time.time() - attempt_start_time) * 1000)
                 err_category = provider_inst.classify_error(exc)
+                status_label = "streaming_interrupted" if yielded_any_token else ("timeout" if "timeout" in str(exc).lower() else "error")
+
                 logger.warning(
-                    "Échec d'exécution sur %s (%s): %s [Catégorie: %s]",
-                    p_name, m_name, exc, err_category
+                    "Échec d'exécution tentative %d sur %s (%s): %s [Catégorie: %s]",
+                    attempt_number, p_name, m_name, exc, err_category
                 )
+
+                # Enregistrer l'échec de cette tentative
+                self._record_metrics_safe(
+                    conversation_id=conversation_id,
+                    user_id=user_id,
+                    user_tier=user_plan,
+                    provider=p_name,
+                    model=m_name,
+                    prompt_tokens=len(str(messages)) // 4,
+                    completion_tokens=attempt_tokens_output,
+                    latency_ms=attempt_duration_ms,
+                    ttft_ms=ttft_ms,
+                    status=status_label,
+                    error_message=str(exc)[:250],
+                    request_id=request_id,
+                    attempt_number=attempt_number,
+                    is_fallback=is_fallback,
+                    fallback_reason=previous_fallback_reason,
+                    error_category=err_category,
+                )
+
+                previous_fallback_reason = f"Tentative {attempt_number} ({p_name}/{m_name}) a échoué: {err_category} - {str(exc)[:100]}"
 
                 # Si des tokens ont déjà été envoyés au client, on ne peut pas recommencer à zéro
                 if yielded_any_token:
@@ -217,41 +323,14 @@ class ProviderRouter:
                 latency_ms=total_duration_ms,
                 ttft_ms=0,
                 status="failed",
-                error_message=str(last_error)[:255] if last_error else "Aucun fournisseur disponible",
+                error_message=str(last_error)[:250] if last_error else "Aucun fournisseur disponible",
+                request_id=request_id,
+                attempt_number=len(candidates) + 1,
+                is_fallback=True,
+                fallback_reason=previous_fallback_reason,
+                error_category="all_providers_failed",
             )
             raise RuntimeError(f"Échec de tous les fournisseurs SD AI Gateway disponibles. Erreur : {last_error}")
-
-        total_duration_ms = int((time.time() - start_time) * 1000)
-        p_tok = len(str(messages)) // 4
-        c_tok = total_tokens_output
-
-        yield {
-            "type": "done",
-            "request_id": request_id,
-            "provider": executed_candidate["provider"] if executed_candidate else "gemini",
-            "model": executed_candidate["model"] if executed_candidate else "gemini-3.8-flash",
-            "fallback_used": fallback_used,
-            "prompt_tokens": p_tok,
-            "completion_tokens": c_tok,
-            "total_tokens": p_tok + c_tok,
-            "latency_ms": total_duration_ms,
-            "ttft_ms": ttft_ms,
-        }
-
-        # Enregistrement asynchrone des métriques
-        self._record_metrics_safe(
-            conversation_id=conversation_id,
-            user_id=user_id,
-            user_tier=user_plan,
-            provider=executed_candidate["provider"] if executed_candidate else "gemini",
-            model=executed_candidate["model"] if executed_candidate else "gemini-3.8-flash",
-            prompt_tokens=p_tok,
-            completion_tokens=c_tok,
-            latency_ms=total_duration_ms,
-            ttft_ms=ttft_ms,
-            status="success",
-            error_message=None,
-        )
 
     def _record_metrics_safe(
         self,
@@ -265,22 +344,33 @@ class ProviderRouter:
         latency_ms: int,
         ttft_ms: int,
         status: str,
-        error_message: Optional[str],
+        error_message: Optional[str] = None,
+        request_id: Optional[str] = None,
+        attempt_number: int = 1,
+        is_fallback: bool = False,
+        fallback_reason: Optional[str] = None,
+        error_category: Optional[str] = None,
+        http_status_code: Optional[int] = None,
     ):
-        """Enregistre de manière résiliente les métriques dans Supabase PostgreSQL."""
+        """Enregistre de manière résiliente les métriques dans Supabase PostgreSQL avec coût calculé."""
         try:
             metric_id = str(uuid.uuid4())
+            cost_usd = ModelsCatalog.calculate_cost(model, prompt_tokens, completion_tokens)
             with db_manager.connect() as conn:
                 conn.run(
                     """
                     INSERT INTO public.ai_request_metrics (
                         id, conversation_id, user_id, user_tier, provider, model,
                         prompt_tokens, completion_tokens, total_tokens,
-                        latency_ms, ttft_ms, status, error_message, created_at
+                        latency_ms, ttft_ms, status, error_message, estimated_cost_usd,
+                        request_id, attempt_number, is_fallback, fallback_reason,
+                        error_category, http_status_code, created_at
                     ) VALUES (
                         :id, :cid, :uid, :tier, :prov, :mdl,
                         :ptok, :ctok, :ttok,
-                        :lat, :ttft, :st, :err, NOW()
+                        :lat, :ttft, :st, :err, :cost,
+                        :req_id, :att_num, :is_fb, :fb_rsn,
+                        :err_cat, :http_code, NOW()
                     )
                     """,
                     id=metric_id,
@@ -296,9 +386,17 @@ class ProviderRouter:
                     ttft=ttft_ms,
                     st=status,
                     err=error_message,
+                    cost=cost_usd,
+                    req_id=request_id,
+                    att_num=attempt_number,
+                    is_fb=is_fallback,
+                    fb_rsn=fallback_reason,
+                    err_cat=error_category,
+                    http_code=http_status_code,
                 )
         except Exception as e:
             logger.debug("Impossible d'enregistrer ai_request_metrics: %s", e)
+
 
 
 # Instance globale du routeur
