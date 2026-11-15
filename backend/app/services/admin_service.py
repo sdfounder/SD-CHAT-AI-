@@ -2558,7 +2558,7 @@ class AdminService:
                 uid=target_uid,
             )
 
-            # 5. Si promu owner ou admin, assurer les entrées d'accès admin
+            # 5. Mise à jour cohérente de public.admin_credentials selon le nouveau rôle
             if new_role == 'owner':
                 conn.run(
                     """
@@ -2568,6 +2568,11 @@ class AdminService:
                     """,
                     uid=target_uid,
                     email=target_email,
+                )
+            elif new_role in ('admin', 'support', 'analyst'):
+                conn.run(
+                    "UPDATE public.admin_credentials SET is_super_admin = false, updated_at = NOW() WHERE id = :uid",
+                    uid=target_uid,
                 )
             elif new_role == 'user':
                 conn.run("DELETE FROM public.admin_credentials WHERE id = :uid", uid=target_uid)
