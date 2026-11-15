@@ -1,17 +1,19 @@
+import logging
 import secrets
 import time
 from typing import Optional
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
-from fastapi.responses import RedirectResponse
-from pydantic import BaseModel
+from fastapi.responses import JSONResponse, RedirectResponse
+from pydantic import BaseModel, Field, field_validator
 
 from app.core.config import settings
 from app.core.sd_id_oidc import sd_id_oidc_client
 from app.core.security import AuthenticatedUser, get_current_user
 from app.services.auth_service import AuthService
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 
@@ -56,7 +58,15 @@ class SdIdExchangeRequest(BaseModel):
     code: str
     code_verifier: str
     redirect_uri: str = "sdchat://auth/callback"
-    nonce: Optional[str] = None
+    nonce: str = Field(..., min_length=1)
+
+    @field_validator("nonce")
+    @classmethod
+    def _validate_nonce_not_blank(cls, value: str) -> str:
+        clean = value.strip()
+        if not clean:
+            raise ValueError("Le paramètre nonce est obligatoire et ne peut pas être vide.")
+        return clean
 
 
 class SdIdLogoutRequest(BaseModel):
@@ -151,47 +161,74 @@ def sso_sd_id_web_callback(
     error: Optional[str] = Query(default=None),
 ):
     """Callback Web OAuth 2.1 : valide CSRF state + PKCE, pose le cookie HttpOnly et redirige proprement."""
-    tx_raw = request.cookies.get(settings.sd_id_tx_cookie_name)
-    tx = AuthService.verify_tx_payload(tx_raw)
+    secure_cookie = _is_secure_request(request)
 
-    if not tx:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Transaction OAuth SD ID expirée ou invalide.",
+    def _delete_tx_cookie(resp: Response) -> None:
+        resp.delete_cookie(
+            settings.sd_id_tx_cookie_name,
+            path="/",
+            httponly=True,
+            secure=secure_cookie,
+            samesite="lax",
         )
 
-    if error:
-        target = sd_id_oidc_client.sanitize_return_to(tx.get("return_to"), default="/")
-        sep = "&" if "?" in target else "?"
-        resp = RedirectResponse(url=f"{target}{sep}auth_error={error}", status_code=status.HTTP_307_TEMPORARY_REDIRECT)
-        resp.delete_cookie(settings.sd_id_tx_cookie_name, path="/")
+    try:
+        tx_raw = request.cookies.get(settings.sd_id_tx_cookie_name)
+        tx = AuthService.verify_tx_payload(tx_raw)
+
+        if not tx:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Transaction OAuth SD ID expirée ou invalide.",
+            )
+
+        if error:
+            target = sd_id_oidc_client.sanitize_return_to(tx.get("return_to"), default="/")
+            sep = "&" if "?" in target else "?"
+            resp = RedirectResponse(url=f"{target}{sep}auth_error={error}", status_code=status.HTTP_307_TEMPORARY_REDIRECT)
+            _delete_tx_cookie(resp)
+            return resp
+
+        expected_state = str(tx.get("state") or "")
+        if not state or not expected_state or not secrets.compare_digest(state, expected_state):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Échec de validation CSRF (state invalide).",
+            )
+
+        if not code:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Code d'autorisation manquant.",
+            )
+
+        result = AuthService.exchange_sd_id_code(
+            code=code,
+            code_verifier=str(tx["code_verifier"]),
+            redirect_uri=str(tx["redirect_uri"]),
+            expected_nonce=tx.get("nonce"),
+        )
+
+        safe_return = sd_id_oidc_client.sanitize_return_to(tx.get("return_to"), default="/")
+        resp = RedirectResponse(url=safe_return, status_code=status.HTTP_307_TEMPORARY_REDIRECT)
+        _delete_tx_cookie(resp)
+        _set_session_cookie(resp, result["access_token"], secure_cookie)
         return resp
-
-    expected_state = str(tx.get("state") or "")
-    if not state or not expected_state or not secrets.compare_digest(state, expected_state):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Échec de validation CSRF (state invalide).",
+    except HTTPException as exc:
+        err_resp = JSONResponse(
+            status_code=exc.status_code,
+            content={"detail": exc.detail},
         )
-
-    if not code:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Code d'autorisation manquant.",
+        _delete_tx_cookie(err_resp)
+        return err_resp
+    except Exception as exc:
+        logger.error("Erreur inattendue lors du callback Web SD ID: %s", type(exc).__name__)
+        err_resp = JSONResponse(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            content={"detail": "Erreur interne lors de l'authentification SD ID."},
         )
-
-    result = AuthService.exchange_sd_id_code(
-        code=code,
-        code_verifier=str(tx["code_verifier"]),
-        redirect_uri=str(tx["redirect_uri"]),
-        expected_nonce=tx.get("nonce"),
-    )
-
-    safe_return = sd_id_oidc_client.sanitize_return_to(tx.get("return_to"), default="/")
-    resp = RedirectResponse(url=safe_return, status_code=status.HTTP_307_TEMPORARY_REDIRECT)
-    resp.delete_cookie(settings.sd_id_tx_cookie_name, path="/")
-    _set_session_cookie(resp, result["access_token"], _is_secure_request(request))
-    return resp
+        _delete_tx_cookie(err_resp)
+        return err_resp
 
 
 @router.get("/sd-id/session")

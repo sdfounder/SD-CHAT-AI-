@@ -129,23 +129,23 @@ class SDIDOIDCClient:
         if header.get("alg") != "RS256":
             raise SDIDTokenError("Algorithme JWT SD ID non autorisé (RS256 requis).")
 
-        kid = header.get("kid")
+        kid = str(header.get("kid") or "").strip()
+        if not kid:
+            raise SDIDTokenError("Identifiant de clé (kid) absent de l'en-tête JWT SD ID.")
+
         jwk_set = self._get_jwks(force_refresh=False)
 
         signing_key = None
-        if kid:
+        for key in jwk_set.keys:
+            if key.key_id == kid:
+                signing_key = key
+                break
+        if signing_key is None:
+            jwk_set = self._get_jwks(force_refresh=True)
             for key in jwk_set.keys:
                 if key.key_id == kid:
                     signing_key = key
                     break
-            if signing_key is None:
-                jwk_set = self._get_jwks(force_refresh=True)
-                for key in jwk_set.keys:
-                    if key.key_id == kid:
-                        signing_key = key
-                        break
-        elif jwk_set.keys:
-            signing_key = jwk_set.keys[0]
 
         if signing_key is None:
             raise SDIDTokenError("Clé de signature SD ID (kid) introuvable.")
@@ -179,10 +179,13 @@ class SDIDOIDCClient:
         if not sub:
             raise SDIDTokenError("Identifiant sujet (sub) absent du jeton SD ID.")
 
-        if expected_nonce is not None:
-            token_nonce = claims.get("nonce")
-            if not token_nonce or not secrets.compare_digest(str(token_nonce), str(expected_nonce)):
-                raise SDIDTokenError("Paramètre nonce SD ID invalide.")
+        clean_expected_nonce = str(expected_nonce or "").strip()
+        if not clean_expected_nonce:
+            raise SDIDTokenError("Paramètre nonce SD ID requis.")
+
+        token_nonce = claims.get("nonce")
+        if not token_nonce or not secrets.compare_digest(str(token_nonce), clean_expected_nonce):
+            raise SDIDTokenError("Paramètre nonce SD ID invalide.")
 
         return claims
 

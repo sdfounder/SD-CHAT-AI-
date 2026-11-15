@@ -248,6 +248,12 @@ class AuthService:
         from app.core.security import create_user_access_token
         from app.database.connection import db_manager
 
+        if not str(expected_nonce or "").strip():
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Paramètre nonce SD ID obligatoire.",
+            )
+
         token_data = sd_id_oidc_client.exchange_code(
             code=code,
             code_verifier=code_verifier,

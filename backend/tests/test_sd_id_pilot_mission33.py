@@ -248,17 +248,17 @@ def test_id_token_validation_rejects_expired_wrong_aud_wrong_iss_and_bad_nonce()
 
         expired = _sign_id_token(priv, exp_offset=-120)
         with pytest.raises(Exception) as e1:
-            sd_id_oidc_client.verify_id_token(expired)
+            sd_id_oidc_client.verify_id_token(expired, expected_nonce="nonce-123")
         assert e1.value.status_code == 401
 
         wrong_aud = _sign_id_token(priv, aud="sd_media")
         with pytest.raises(Exception) as e2:
-            sd_id_oidc_client.verify_id_token(wrong_aud)
+            sd_id_oidc_client.verify_id_token(wrong_aud, expected_nonce="nonce-123")
         assert e2.value.status_code == 401
 
         wrong_iss = _sign_id_token(priv, iss="https://evil.example.com")
         with pytest.raises(Exception) as e3:
-            sd_id_oidc_client.verify_id_token(wrong_iss)
+            sd_id_oidc_client.verify_id_token(wrong_iss, expected_nonce="nonce-123")
         assert e3.value.status_code == 401
 
         bad_nonce = _sign_id_token(priv, nonce="actual-nonce")
@@ -277,6 +277,7 @@ def test_sd_id_unavailability_returns_503():
                 "code": "c1",
                 "code_verifier": "v1",
                 "redirect_uri": "sdchat://auth/callback",
+                "nonce": "test-nonce-1",
             },
         )
     assert resp.status_code == 503
@@ -302,6 +303,7 @@ def test_pkce_incorrect_and_disallowed_redirect_uri_rejected_400():
             "code": "c1",
             "code_verifier": "v1",
             "redirect_uri": "https://evil.com/steal",
+            "nonce": "test-nonce-1",
         },
     )
     assert resp_uri.status_code == 400
@@ -321,6 +323,7 @@ def test_pkce_incorrect_and_disallowed_redirect_uri_rejected_400():
                 "code": "c1",
                 "code_verifier": "wrong-verifier",
                 "redirect_uri": "sdchat://auth/callback",
+                "nonce": "test-nonce-1",
             },
         )
     assert resp_pkce.status_code == 400
@@ -394,3 +397,138 @@ def test_double_linking_same_sub_is_idempotent_and_preserves_conversations():
     # Verify decoded access_token sub points to the exact same historical user_id (conversations owner)
     decoded = jwt.decode(res2["access_token"], settings.supabase_jwt_secret, algorithms=["HS256"], audience="authenticated")
     assert decoded["sub"] == "legacy-conv-owner-99"
+
+
+def test_r6_id_token_rejects_missing_or_unknown_kid_and_enforces_nonce():
+    priv, pub = _generate_rsa_pair()
+    jwks = _make_jwks(pub, kid="valid-kid-1")
+    pem = priv.private_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PrivateFormat.PKCS8,
+        encryption_algorithm=serialization.NoEncryption(),
+    )
+    now = int(time.time())
+    payload = {
+        "iss": "https://account.sd-studios.com",
+        "aud": "sd_chat_ai",
+        "sub": "sub-r6-test",
+        "exp": now + 300,
+        "iat": now,
+        "nonce": "valid-nonce-r6",
+    }
+    token_without_kid = jwt.encode(payload, pem, algorithm="RS256")
+    token_unknown_kid = jwt.encode(payload, pem, algorithm="RS256", headers={"kid": "unknown-kid"})
+    token_valid = jwt.encode(payload, pem, algorithm="RS256", headers={"kid": "valid-kid-1"})
+
+    with patch("app.core.sd_id_oidc.httpx.get") as mock_get:
+        mock_get.return_value = MagicMock(status_code=200, json=lambda: jwks)
+
+        # 1. ID Token sans kid rejeté (401)
+        with pytest.raises(Exception) as e_no_kid:
+            sd_id_oidc_client.verify_id_token(token_without_kid, expected_nonce="valid-nonce-r6")
+        assert e_no_kid.value.status_code == 401
+
+        # 2. ID Token avec kid inconnu rejeté (401)
+        with pytest.raises(Exception) as e_unk_kid:
+            sd_id_oidc_client.verify_id_token(token_unknown_kid, expected_nonce="valid-nonce-r6")
+        assert e_unk_kid.value.status_code == 401
+
+        # 3. Nonce absent/vide rejeté (401)
+        with pytest.raises(Exception) as e_empty_nonce:
+            sd_id_oidc_client.verify_id_token(token_valid, expected_nonce="   ")
+        assert e_empty_nonce.value.status_code == 401
+
+        # 4. Nonce valide + kid valide accepté
+        claims = sd_id_oidc_client.verify_id_token(token_valid, expected_nonce="valid-nonce-r6")
+        assert claims["sub"] == "sub-r6-test"
+
+
+def test_r6_mobile_callback_rejects_missing_or_empty_nonce():
+    client = TestClient(app)
+    resp_missing = client.post(
+        "/api/v1/auth/sd-id/callback",
+        json={
+            "code": "c1",
+            "code_verifier": "v1",
+            "redirect_uri": "sdchat://auth/callback",
+        },
+    )
+    assert resp_missing.status_code == 422
+
+    resp_empty = client.post(
+        "/api/v1/auth/sd-id/callback",
+        json={
+            "code": "c1",
+            "code_verifier": "v1",
+            "redirect_uri": "sdchat://auth/callback",
+            "nonce": "   ",
+        },
+    )
+    assert resp_empty.status_code == 422
+
+
+def test_r3_web_callback_deletes_tx_cookie_on_invalid_state_and_exchange_error():
+    client = TestClient(app)
+
+    # 1. Initiate /authorize to obtain a valid signed sd_id_tx cookie
+    auth_resp = client.get("/api/v1/auth/sd-id/authorize?return_to=/", follow_redirects=False)
+    assert auth_resp.status_code == 307
+    tx_cookie = auth_resp.cookies.get(settings.sd_id_tx_cookie_name)
+    assert tx_cookie
+
+    # 2. Invalid state -> 400 AND sd_id_tx deleted
+    client.cookies.set(settings.sd_id_tx_cookie_name, tx_cookie)
+    bad_state_resp = client.get(
+        "/api/v1/auth/sd-id/web/callback?code=c1&state=wrong-state",
+        follow_redirects=False,
+    )
+    assert bad_state_resp.status_code == 400
+    set_cookie_bad = bad_state_resp.headers.get("set-cookie", "")
+    assert f"{settings.sd_id_tx_cookie_name}=" in set_cookie_bad
+    assert "Max-Age=0" in set_cookie_bad
+
+    # 3. Code exchange error -> 400 preserved AND sd_id_tx deleted
+    from urllib.parse import parse_qs, urlparse
+    valid_state = parse_qs(urlparse(auth_resp.headers["location"]).query)["state"][0]
+    client.cookies.set(settings.sd_id_tx_cookie_name, tx_cookie)
+    with patch("app.core.sd_id_oidc.httpx.post") as mock_post:
+        mock_post.return_value = MagicMock(
+            status_code=400,
+            json=lambda: {"error": "invalid_grant", "error_description": "Code expiré"},
+        )
+        err_resp = client.get(
+            f"/api/v1/auth/sd-id/web/callback?code=expired-code&state={valid_state}",
+            follow_redirects=False,
+        )
+    assert err_resp.status_code == 400
+    set_cookie_err = err_resp.headers.get("set-cookie", "")
+    assert f"{settings.sd_id_tx_cookie_name}=" in set_cookie_err
+    assert "Max-Age=0" in set_cookie_err
+
+
+def test_r3_web_callback_deletes_tx_cookie_on_unexpected_exception():
+    from urllib.parse import parse_qs, urlparse
+
+    client = TestClient(app)
+    auth_resp = client.get("/api/v1/auth/sd-id/authorize?return_to=/", follow_redirects=False)
+    assert auth_resp.status_code == 307
+    tx_cookie = auth_resp.cookies.get(settings.sd_id_tx_cookie_name)
+    assert tx_cookie
+    valid_state = parse_qs(urlparse(auth_resp.headers["location"]).query)["state"][0]
+
+    client.cookies.set(settings.sd_id_tx_cookie_name, tx_cookie)
+    with patch(
+        "app.services.auth_service.AuthService.exchange_sd_id_code",
+        side_effect=RuntimeError("secret_internal_db_error"),
+    ):
+        resp = client.get(
+            f"/api/v1/auth/sd-id/web/callback?code=c1&state={valid_state}",
+            follow_redirects=False,
+        )
+
+    assert resp.status_code == 500
+    assert resp.json() == {"detail": "Erreur interne lors de l'authentification SD ID."}
+    assert "secret_internal_db_error" not in resp.text
+    set_cookie_500 = resp.headers.get("set-cookie", "")
+    assert f"{settings.sd_id_tx_cookie_name}=" in set_cookie_500
+    assert "Max-Age=0" in set_cookie_500
