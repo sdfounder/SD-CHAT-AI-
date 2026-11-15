@@ -83,7 +83,29 @@ class AppVersionCheckResponse(BaseModel):
     latest_version: str
     min_supported_version: str
     is_update_available: bool
-    is_critical_update: bool
-    play_store_url: str
-    is_play_store_published: bool
-    release_notes: str
+    is_critical_update: bool = False
+    play_store_url: str = "https://play.google.com/store/apps/details?id=com.sd.chat.sd_chat_ai"
+    is_play_store_published: bool = True
+    release_notes: str = ""
+
+
+# ====================================================================
+# MISSION 06 — CONFIGURATION DISTANTE MOBILE (REMOTE CONFIG)
+# ====================================================================
+
+class AppRemoteConfigResponse(BaseModel):
+    app_name: str = "SD CHAT AI"
+    slogan: str = "SD — Build the Future with AI"
+    creator: str = "Sekou Diaby"
+    environment: str = "production"
+    maintenance_mode: Dict[str, Any]
+    registrations_open: bool
+    version_policy: Dict[str, Any]
+    announcement: Dict[str, Any]
+    feature_flags: Dict[str, bool]
+    default_model: str
+    available_models: List[Dict[str, Any]]
+    plans: List[Dict[str, Any]]
+    support_email: str
+    server_time_utc: str
+

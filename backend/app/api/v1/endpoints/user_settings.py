@@ -13,8 +13,10 @@ from app.schemas.settings_schemas import (
     SupportFeedbackRequest,
     SupportFeedbackResponse,
     AppVersionCheckResponse,
+    AppRemoteConfigResponse,
 )
 from app.services.settings_service import SettingsService
+from app.services.control_center_service import ControlCenterService
 
 router = APIRouter(tags=["User Settings & Data Control"])
 
@@ -145,13 +147,26 @@ async def submit_support_feedback(
 @router.get(
     "/app/version-check",
     response_model=AppVersionCheckResponse,
-    summary="Vérifier la version de l'application par rapport à Google Play",
+    summary="Vérifier la version de l'application par rapport aux paramètres système",
 )
 async def check_app_version(
     current_version: str = Query("1.0.0"),
     platform: str = Query("android"),
 ):
-    return SettingsService.check_app_version(current_version, platform)
+    return ControlCenterService.check_app_version_dynamic(current_version, platform)
+
+
+@router.get(
+    "/app/config",
+    response_model=AppRemoteConfigResponse,
+    summary="Configuration distante publique pour les clients mobiles Flutter (sans secret)",
+)
+async def get_app_remote_config():
+    """
+    Retourne l'état opérationnel actuel : mode maintenance, versions,
+    feature flags, annonce globale, modèles et forfaits actifs.
+    """
+    return ControlCenterService.get_public_remote_config()
 
 
 # ====================================================================

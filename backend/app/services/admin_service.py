@@ -1,5 +1,6 @@
 import os
 import uuid
+import time
 import logging
 from datetime import datetime, timezone, timedelta
 from typing import Dict, Any, List, Optional
@@ -32,6 +33,13 @@ from app.schemas.admin_schemas import (
     AdminAlertItem,
     AdminAlertsResponse,
     SystemSettingsResponse,
+    AiObservabilityThresholds,
+    AdminTeamMemberItem,
+    AdminTeamListResponse,
+    AssignRoleRequest,
+    AssignRoleResponse,
+    ExceptionalConversationAccessRequest,
+    ExceptionalConversationAccessResponse,
 )
 
 
@@ -45,6 +53,8 @@ _runtime_quota_settings = {
     "premium_attachments_limit": 50,
     "max_attachment_size_mb": 10,
 }
+
+_stats_cache = {"data": None, "timestamp": 0.0}
 
 
 class AdminService:
@@ -501,7 +511,12 @@ class AdminService:
 
     @staticmethod
     def get_stats() -> AdminStatsResponse:
-        """Calcule les statistiques consolidées réelles de SD CHAT AI en une seule requête directe."""
+        """Calcule les statistiques consolidées réelles de SD CHAT AI en une seule requête directe avec télémétrie de latence."""
+        now_ts = time.time()
+        if _stats_cache["data"] is not None and (now_ts - _stats_cache["timestamp"]) < 10.0:
+            return _stats_cache["data"]
+
+        start_t = time.perf_counter()
         with db_manager.connect() as conn:
             query = """
             SELECT
@@ -515,6 +530,10 @@ class AdminService:
                 (SELECT COUNT(*) FROM public.profiles WHERE last_active_at >= NOW() - INTERVAL '5 minutes'),
                 (SELECT COUNT(DISTINCT user_id) FROM public.chat_messages WHERE created_at >= NOW() - INTERVAL '24 hours'),
                 (SELECT COUNT(DISTINCT user_id) FROM public.chat_messages WHERE created_at >= NOW() - INTERVAL '7 days'),
+                (SELECT COUNT(DISTINCT user_id) FROM public.chat_messages WHERE created_at >= NOW() - INTERVAL '30 days'),
+                (SELECT COUNT(*) FROM public.profiles WHERE created_at >= NOW() - INTERVAL '24 hours'),
+                (SELECT COUNT(*) FROM public.profiles WHERE created_at >= NOW() - INTERVAL '7 days'),
+                (SELECT COUNT(*) FROM public.profiles WHERE created_at >= NOW() - INTERVAL '30 days'),
                 (SELECT COUNT(*) FROM public.chat_conversations),
                 (SELECT COUNT(*) FROM public.chat_messages),
                 (SELECT COUNT(*) FROM public.chat_attachments),
@@ -525,7 +544,8 @@ class AdminService:
                 (SELECT COUNT(*) FROM public.user_feedback WHERE status = 'pending')
             """
             rows = conn.run(query)
-            r = rows[0] if rows else [0] * 18
+            db_latency_ms = round((time.perf_counter() - start_t) * 1000, 1)
+            r = rows[0] if rows else [0] * 22
 
             total_users = int(r[0])
             free_users = int(r[1])
@@ -537,14 +557,18 @@ class AdminService:
             online_users = int(r[7])
             active_24h = int(r[8])
             active_7d = int(r[9])
-            total_conversations = int(r[10])
-            total_messages = int(r[11])
-            total_attachments = int(r[12])
-            total_tokens = int(r[13])
-            gemini_requests_today = int(r[14])
-            active_subs = int(r[15])
-            mrr_eur = round(float(r[16]), 2)
-            pending_feedback = int(r[17])
+            active_30d = int(r[10])
+            new_24h = int(r[11])
+            new_7d = int(r[12])
+            new_30d = int(r[13])
+            total_conversations = int(r[14])
+            total_messages = int(r[15])
+            total_attachments = int(r[16])
+            total_tokens = int(r[17])
+            gemini_requests_today = int(r[18])
+            active_subs = int(r[19])
+            mrr_eur = round(float(r[20]), 2)
+            pending_feedback = int(r[21])
 
         # Alertes réelles non résolues (hors transaction pour éviter les collisions de pooler)
         try:
@@ -553,10 +577,16 @@ class AdminService:
         except Exception:
             unread_alerts = 0
 
-        return AdminStatsResponse(
+        server_now = datetime.now(timezone.utc).isoformat()
+
+        stats_res = AdminStatsResponse(
             total_users=total_users,
             active_users_24h=active_24h,
             active_users_7d=active_7d,
+            active_users_30d=active_30d,
+            new_users_24h=new_24h,
+            new_users_7d=new_7d,
+            new_users_30d=new_30d,
             online_users_count=online_users,
             total_conversations=total_conversations,
             total_messages=total_messages,
@@ -573,7 +603,16 @@ class AdminService:
             total_gemini_requests_today=gemini_requests_today,
             stripe_active_subscriptions=active_subs,
             stripe_mrr_eur=mrr_eur,
+            db_latency_ms=db_latency_ms,
+            backend_status="online",
+            database_status="connected",
+            ai_provider_status="operational",
+            backup_status="Supabase Cloud WAL (PITR)",
+            server_time_utc=server_now,
         )
+        _stats_cache["data"] = stats_res
+        _stats_cache["timestamp"] = time.time()
+        return stats_res
 
     @staticmethod
     def list_users(
@@ -1125,24 +1164,29 @@ class AdminService:
         target_id: Optional[str] = None,
         details: Optional[Dict[str, Any]] = None,
         ip_address: Optional[str] = None,
+        conn: Any = None,
     ):
         """Enregistre une action administrative dans la piste d'audit."""
         import json
         try:
-            with db_manager.connect() as conn:
-                conn.run(
-                    """
-                    INSERT INTO public.admin_audit_logs (id, admin_id, action, target_type, target_id, details, ip_address, created_at)
-                    VALUES (:id, :aid, :act, :ttype, :tid, CAST(:det AS jsonb), :ip, NOW())
-                    """,
-                    id=str(uuid.uuid4()),
-                    aid=admin_id,
-                    act=action,
-                    ttype=target_type,
-                    tid=target_id,
-                    det=json.dumps(details or {}),
-                    ip=ip_address,
-                )
+            query = """
+            INSERT INTO public.admin_audit_logs (id, admin_id, action, target_type, target_id, details, ip_address, created_at)
+            VALUES (:id, :aid, :act, :ttype, :tid, CAST(:det AS jsonb), :ip, NOW())
+            """
+            params = dict(
+                id=str(uuid.uuid4()),
+                aid=admin_id,
+                act=action,
+                ttype=target_type,
+                tid=target_id,
+                det=json.dumps(details or {}),
+                ip=ip_address,
+            )
+            if conn is not None:
+                conn.run(query, **params)
+            else:
+                with db_manager.connect() as c:
+                    c.run(query, **params)
         except Exception as e:
             logger.error("Échec écriture admin_audit_log: %s", e)
 
@@ -1631,27 +1675,185 @@ class AdminService:
                 mime_types=mime_distribution,
             )
 
-            # 11. Providers multi-modèles (Gemini actif + SD LLM Core souverain)
-            providers_analytics = [
-                ProviderAnalyticsItem(
-                    provider="gemini",
-                    model=settings.gemini_model or "gemini-3.6-flash",
-                    requests_count=total_requests,
-                    tokens_count=total_tokens,
-                    avg_latency_ms=avg_latency,
-                    estimated_cost_usd=cost_usd,
-                    is_active=True,
-                ),
+            # 11. Providers & Modèles détaillés (Supervision temps réel, fallbacks, latences et coûts)
+            query_providers_detail = f"""
+                SELECT
+                    m.provider,
+                    m.model,
+                    COUNT(DISTINCT COALESCE(m.request_id, m.id::text)) as req_cnt,
+                    COUNT(*) as att_cnt,
+                    COUNT(*) FILTER (WHERE m.status = 'success') as succ_cnt,
+                    COUNT(*) FILTER (WHERE m.status IN ('error', 'failed')) as err_cnt,
+                    COUNT(*) FILTER (WHERE m.status = 'streaming_interrupted') as int_cnt,
+                    COUNT(*) FILTER (WHERE m.status = 'timeout') as to_cnt,
+                    COALESCE(SUM(m.prompt_tokens), 0) as p_tok,
+                    COALESCE(SUM(m.completion_tokens), 0) as c_tok,
+                    COALESCE(SUM(m.total_tokens), 0) as tot_tok,
+                    COALESCE(AVG(m.latency_ms), 0) as avg_lat,
+                    COALESCE(PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY m.latency_ms), 0) as med_lat,
+                    COALESCE(AVG(m.ttft_ms), 0) as avg_ttft,
+                    COUNT(*) FILTER (WHERE m.is_fallback = true) as fb_cnt,
+                    COALESCE(SUM(m.estimated_cost_usd), 0) as cost_usd,
+                    MAX(m.created_at) as last_act,
+                    MAX(m.error_message) as sample_err
+                FROM public.ai_request_metrics m
+                WHERE m.created_at >= NOW() - INTERVAL '{interval_str}'
+                {m_tier_clause}
+                {m_provider_clause}
+                GROUP BY m.provider, m.model
+                ORDER BY req_cnt DESC
+            """
+            rows_prov_detail = conn.run(query_providers_detail)
+
+            from app.ai.models_catalog import ModelsCatalog
+            from app.ai.gateway.circuit_breaker import circuit_breaker
+            from app.ai.gateway.router import ai_gateway_router
+
+            seen_models = set()
+            providers_analytics = []
+
+            for r in rows_prov_detail:
+                prov_name = str(r[0])
+                mod_name = str(r[1])
+                seen_models.add(mod_name)
+
+                req_count = int(r[2])
+                att_count = int(r[3])
+                succ_count = int(r[4])
+                err_count = int(r[5])
+                int_count = int(r[6])
+                to_count = int(r[7])
+                p_tok = int(r[8])
+                c_tok = int(r[9])
+                tot_tok = int(r[10])
+                p_avg_lat = round(float(r[11]), 1)
+                p_med_lat = round(float(r[12]), 1)
+                p_avg_ttft = round(float(r[13]), 1)
+                fb_count = int(r[14])
+                p_cost_usd = round(float(r[15]), 6)
+                last_act = r[16]
+                last_err = str(r[17])[:150] if r[17] else None
+
+                succ_rate = round((succ_count / att_count * 100), 2) if att_count > 0 else 100.0
+
+                p_pricing = ModelsCatalog.get_pricing_info(mod_name)
+                cost_status = "estimated" if p_pricing["has_pricing"] else "insufficient_data"
+
+                cb_state = circuit_breaker.get_state(prov_name)
+                prov_inst = ai_gateway_router.get_provider_instance(prov_name)
+                is_configured = prov_inst.get_provider_status().get("is_configured", False) if prov_inst else False
+
+                if not is_configured:
+                    h_status = "unavailable"
+                elif cb_state == "OPEN":
+                    h_status = "unavailable"
+                elif cb_state == "HALF_OPEN" or succ_rate < 80.0:
+                    h_status = "degraded"
+                elif succ_count > 0:
+                    h_status = "available"
+                else:
+                    h_status = "unknown"
+
+                providers_analytics.append(
+                    ProviderAnalyticsItem(
+                        provider=prov_name,
+                        model=mod_name,
+                        requests_count=req_count,
+                        attempts_count=att_count,
+                        success_count=succ_count,
+                        error_count=err_count,
+                        interrupted_count=int_count,
+                        timeout_count=to_count,
+                        success_rate_pct=succ_rate,
+                        prompt_tokens=p_tok,
+                        completion_tokens=c_tok,
+                        tokens_count=tot_tok,
+                        avg_latency_ms=p_avg_lat,
+                        median_latency_ms=p_med_lat,
+                        avg_ttft_ms=p_avg_ttft,
+                        fallbacks_count=fb_count,
+                        estimated_cost_usd=p_cost_usd,
+                        cost_status=cost_status,
+                        pricing_effective_date=p_pricing["effective_date"],
+                        input_rate_per_million=p_pricing["cost_input_per_million"],
+                        output_rate_per_million=p_pricing["cost_output_per_million"],
+                        last_activity_at=last_act,
+                        health_status=h_status,
+                        last_error=last_err or circuit_breaker.get_last_error(prov_name),
+                        is_active=True,
+                    )
+                )
+
+            # S'assurer que les modèles actifs officiels non interrogés dans la période apparaissent également
+            for m_active in ModelsCatalog.list_active_models():
+                if m_active["model_id"] not in seen_models:
+                    p_name = m_active["provider"]
+                    prov_inst = ai_gateway_router.get_provider_instance(p_name)
+                    is_conf = prov_inst.get_provider_status().get("is_configured", False) if prov_inst else False
+                    p_pricing = ModelsCatalog.get_pricing_info(m_active["model_id"])
+                    providers_analytics.append(
+                        ProviderAnalyticsItem(
+                            provider=p_name,
+                            model=m_active["model_id"],
+                            requests_count=0,
+                            attempts_count=0,
+                            success_count=0,
+                            error_count=0,
+                            interrupted_count=0,
+                            timeout_count=0,
+                            success_rate_pct=100.0,
+                            prompt_tokens=0,
+                            completion_tokens=0,
+                            tokens_count=0,
+                            avg_latency_ms=0.0,
+                            median_latency_ms=0.0,
+                            avg_ttft_ms=0.0,
+                            fallbacks_count=0,
+                            estimated_cost_usd=0.0,
+                            cost_status="estimated" if p_pricing["has_pricing"] else "insufficient_data",
+                            pricing_effective_date=p_pricing["effective_date"],
+                            input_rate_per_million=p_pricing["cost_input_per_million"],
+                            output_rate_per_million=p_pricing["cost_output_per_million"],
+                            last_activity_at=None,
+                            health_status="available" if is_conf else "unavailable",
+                            last_error=None,
+                            is_active=True,
+                        )
+                    )
+
+            # Inclure le modèle souverain SD Core
+            providers_analytics.append(
                 ProviderAnalyticsItem(
                     provider="sd_core",
                     model="sd-ai-core-v1",
                     requests_count=0,
+                    attempts_count=0,
+                    success_count=0,
+                    error_count=0,
+                    interrupted_count=0,
+                    timeout_count=0,
+                    success_rate_pct=100.0,
+                    prompt_tokens=0,
+                    completion_tokens=0,
                     tokens_count=0,
                     avg_latency_ms=0.0,
+                    median_latency_ms=0.0,
+                    avg_ttft_ms=0.0,
+                    fallbacks_count=0,
                     estimated_cost_usd=0.0,
+                    cost_status="insufficient_data",
+                    pricing_effective_date="2026-09-24T00:00:00Z",
+                    input_rate_per_million=0.0,
+                    output_rate_per_million=0.0,
+                    last_activity_at=None,
+                    health_status="unknown",
+                    last_error=None,
                     is_active=False,
-                ),
-            ]
+                )
+            )
+
+            # Récupérer les seuils configurés
+            thresholds = AdminService.get_ai_alert_thresholds()
 
         summary = AnalyticsSummary(
             total_requests=total_requests,
@@ -1680,6 +1882,7 @@ class AdminService:
             period=period,
             tier_filter=tier_filter,
             provider_filter=provider_filter,
+            timezone="UTC",
             summary=summary,
             time_series=time_series,
             tier_breakdown={"free": free_tier_stats, "premium": premium_tier_stats},
@@ -1688,6 +1891,7 @@ class AdminService:
             errors_analytics=errors_analytics,
             conversations_attachments=conversations_attachments,
             providers=providers_analytics,
+            thresholds=thresholds,
         )
 
     # ====================================================================
@@ -1966,10 +2170,143 @@ class AdminService:
                     )
                 )
 
+            # 6. Alertes Observabilité IA configurables (Taux d'échec, Latence, Coût, Fallbacks)
+            try:
+                thresholds = AdminService.get_ai_alert_thresholds()
+                ai_perf_row = conn.run(
+                    """
+                    SELECT
+                        COUNT(*),
+                        COUNT(*) FILTER (WHERE status = 'success'),
+                        COUNT(*) FILTER (WHERE status IN ('error', 'failed', 'timeout')),
+                        COUNT(*) FILTER (WHERE is_fallback = true),
+                        COALESCE(AVG(latency_ms), 0),
+                        COALESCE(SUM(estimated_cost_usd), 0)
+                    FROM public.ai_request_metrics
+                    WHERE created_at >= NOW() - INTERVAL '24 hours'
+                    """
+                )
+                if ai_perf_row and ai_perf_row[0][0] > 0:
+                    tot_24h, succ_24h, err_24h, fb_24h, avg_lat_24h, cost_24h = ai_perf_row[0]
+                    tot_24h = int(tot_24h)
+                    err_rate = round(float(err_24h) / tot_24h * 100.0, 1)
+                    fb_rate = round(float(fb_24h) / tot_24h * 100.0, 1)
+                    avg_lat = round(float(avg_lat_24h), 0)
+                    cost_val = round(float(cost_24h), 2)
+
+                    if err_rate > thresholds.max_failure_rate_pct:
+                        alerts.append(
+                            AdminAlertItem(
+                                id=f"alert-ai-failrate-{int(now_dt.timestamp())}",
+                                type="ai_failure_rate_high",
+                                priority="critical" if err_rate >= 25.0 else "warning",
+                                title=f"Hausse anormale du taux d'échec IA ({err_rate}% > seuil {thresholds.max_failure_rate_pct}%)",
+                                message=f"Sur les dernières 24h, {err_24h} requêtes sur {tot_24h} ont échoué.",
+                                details={"failure_rate_pct": err_rate, "threshold": thresholds.max_failure_rate_pct, "service": "SD AI Gateway"},
+                                created_at=now_dt,
+                            )
+                        )
+
+                    if avg_lat > thresholds.max_latency_ms:
+                        alerts.append(
+                            AdminAlertItem(
+                                id=f"alert-ai-latency-{int(now_dt.timestamp())}",
+                                type="ai_latency_high",
+                                priority="warning",
+                                title=f"Latence moyenne IA critique ({avg_lat:.0f} ms > seuil {thresholds.max_latency_ms} ms)",
+                                message="La latence moyenne des réponses du moteur IA dépasse le seuil configuré.",
+                                details={"avg_latency_ms": avg_lat, "threshold": thresholds.max_latency_ms, "service": "SD AI Gateway"},
+                                created_at=now_dt,
+                            )
+                        )
+
+                    if cost_val > thresholds.max_daily_cost_usd:
+                        alerts.append(
+                            AdminAlertItem(
+                                id=f"alert-ai-cost-{int(now_dt.timestamp())}",
+                                type="ai_cost_high",
+                                priority="warning",
+                                title=f"Consommation budgétaire IA élevée ({cost_val:.2f} $ > seuil {thresholds.max_daily_cost_usd:.2f} $)",
+                                message="Le coût d'inférence cumulé sur les dernières 24 heures dépasse le plafond d'alerte.",
+                                details={"cost_usd": cost_val, "threshold": thresholds.max_daily_cost_usd, "service": "SD AI Gateway"},
+                                created_at=now_dt,
+                            )
+                        )
+
+                    if fb_rate > thresholds.max_fallback_rate_pct:
+                        alerts.append(
+                            AdminAlertItem(
+                                id=f"alert-ai-fallback-{int(now_dt.timestamp())}",
+                                type="ai_fallback_rate_high",
+                                priority="warning",
+                                title=f"Basculement de secours (fallback) trop fréquent ({fb_rate}% > seuil {thresholds.max_fallback_rate_pct}%)",
+                                message="Le moteur a dû recourir anormalement aux modèles secondaires de secours.",
+                                details={"fallback_rate_pct": fb_rate, "threshold": thresholds.max_fallback_rate_pct, "service": "SD AI Gateway"},
+                                created_at=now_dt,
+                            )
+                        )
+            except Exception as e:
+                logger.debug("Erreur vérification alertes IA: %s", e)
+
         return {
             "alerts": alerts,
             "total_unread": len(alerts),
         }
+
+    @staticmethod
+    def get_ai_alert_thresholds() -> AiObservabilityThresholds:
+        """Récupère les seuils configurables d'observabilité et d'alerte IA."""
+        with db_manager.connect() as conn:
+            row = conn.run("SELECT value FROM public.system_settings WHERE key = 'ai_observability_thresholds' LIMIT 1")
+            if row and row[0][0]:
+                import json
+                val = row[0][0]
+                if isinstance(val, str):
+                    try:
+                        val = json.loads(val)
+                    except Exception:
+                        pass
+                if isinstance(val, dict):
+                    return AiObservabilityThresholds(**val)
+        return AiObservabilityThresholds()
+
+    @staticmethod
+    def update_ai_alert_thresholds(
+        thresholds: AiObservabilityThresholds,
+        admin_id: str,
+        ip_address: Optional[str] = None
+    ) -> AiObservabilityThresholds:
+        """Met à jour les seuils d'alertes IA dans la base avec traçabilité dans le journal d'audit."""
+        import json
+        now_dt = datetime.now(timezone.utc)
+        payload = {
+            "max_failure_rate_pct": thresholds.max_failure_rate_pct,
+            "max_latency_ms": thresholds.max_latency_ms,
+            "max_daily_cost_usd": thresholds.max_daily_cost_usd,
+            "max_fallback_rate_pct": thresholds.max_fallback_rate_pct,
+            "updated_at": now_dt.isoformat(),
+        }
+        with db_manager.connect() as conn:
+            conn.run(
+                """
+                INSERT INTO public.system_settings (key, value, updated_at)
+                VALUES ('ai_observability_thresholds', CAST(:val AS jsonb), NOW())
+                ON CONFLICT (key) DO UPDATE SET
+                    value = EXCLUDED.value,
+                    updated_at = NOW()
+                """,
+                val=json.dumps(payload),
+            )
+        AdminService.log_audit(
+            admin_id=admin_id,
+            action="UPDATE_AI_ALERT_THRESHOLDS",
+            target_type="ai_gateway",
+            target_id="ai_observability_thresholds",
+            details=payload,
+            ip_address=ip_address,
+        )
+        return AiObservabilityThresholds(**payload)
+
 
     # ====================================================================
     # PARAMÈTRES SYSTÈME (MAINTENANCE, INSCRIPTIONS, VERSIONS, ANNONCE)
@@ -2088,4 +2425,314 @@ class AdminService:
 
         return {"success": True, "plan_id": plan_id, "updated_fields": list(params.keys())}
 
+    # ====================================================================
+    # MISSION 07 — ÉQUIPE & GESTION DES RÔLES ADMINISTRATIFS (RBAC)
+    # ====================================================================
+
+    @staticmethod
+    def get_team_members(current_admin_id: str, current_admin_role: str) -> AdminTeamListResponse:
+        """
+        Récupère la liste des membres du personnel administratif (owner, admin, support, analyst).
+        """
+        with db_manager.connect() as conn:
+            rows = conn.run(
+                """
+                SELECT p.id, p.email, p.full_name, p.role, p.tier, p.is_suspended, p.created_at, p.last_active_at, c.is_super_admin
+                FROM public.profiles p
+                LEFT JOIN public.admin_credentials c ON c.id = p.id
+                WHERE p.role IN ('owner', 'admin', 'support', 'analyst')
+                   OR c.is_super_admin = true
+                ORDER BY 
+                    CASE p.role 
+                        WHEN 'owner' THEN 1 
+                        WHEN 'admin' THEN 2 
+                        WHEN 'support' THEN 3 
+                        WHEN 'analyst' THEN 4 
+                        ELSE 5 
+                    END ASC,
+                    p.created_at ASC
+                """
+            )
+
+        members: List[AdminTeamMemberItem] = []
+        for r in rows:
+            uid, uemail, uname, urole, utier, is_susp, c_at, act_at, is_super = r
+            eff_role = urole
+            if is_super and urole in ('admin', 'owner', None):
+                eff_role = 'owner'
+            members.append(
+                AdminTeamMemberItem(
+                    id=str(uid),
+                    email=str(uemail),
+                    full_name=uname,
+                    role=eff_role or 'admin',
+                    tier=utier or 'free',
+                    is_suspended=bool(is_susp),
+                    created_at=c_at,
+                    last_active_at=act_at,
+                )
+            )
+
+        return AdminTeamListResponse(
+            members=members,
+            total_count=len(members),
+            current_user_role=current_admin_role,
+        )
+
+    @staticmethod
+    def assign_or_update_role(
+        actor_admin_id: str,
+        actor_role: str,
+        payload: AssignRoleRequest,
+        ip_address: Optional[str] = None,
+    ) -> AssignRoleResponse:
+        """
+        Attribue ou modifie le rôle d'un membre de l'équipe (owner, admin, support, analyst, user).
+        - Réservé exclusivement au propriétaire SD ('owner').
+        - Empêche l'auto-attribution / auto-rétrogradation de privilèges.
+        - Empêche la rétrogradation ou suppression du DERNIER propriétaire SD.
+        - Enregistre une trace d'audit détaillée avec justification.
+        """
+        if actor_role != 'owner':
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Seul le Propriétaire SD officiel peut attribuer ou révoquer des rôles administratifs.",
+            )
+
+        new_role = payload.role.strip().lower()
+        if new_role not in ('owner', 'admin', 'support', 'analyst', 'user'):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Rôle '{payload.role}' invalide. Rôles acceptés: owner, admin, support, analyst, user.",
+            )
+
+        with db_manager.connect() as conn:
+            # 1. Résolution de l'utilisateur cible
+            if payload.user_id:
+                user_rows = conn.run(
+                    "SELECT id, email, full_name, role FROM public.profiles WHERE id = :uid",
+                    uid=payload.user_id.strip(),
+                )
+            elif payload.email:
+                user_rows = conn.run(
+                    "SELECT id, email, full_name, role FROM public.profiles WHERE LOWER(email) = :email",
+                    email=payload.email.strip().lower(),
+                )
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Vous devez spécifier soit 'user_id' soit 'email' pour attribuer un rôle.",
+                )
+
+            if not user_rows:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Utilisateur introuvable dans le système.",
+                )
+
+            target_uid, target_email, target_name, prev_role = user_rows[0]
+            target_uid = str(target_uid)
+            prev_role = prev_role or 'user'
+
+            # 2. Protection contre l'auto-attribution / auto-modification
+            if target_uid == actor_admin_id:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Impossible de modifier son propre rôle administratif (auto-attribution ou auto-rétrogradation interdite).",
+                )
+
+            # 3. Protection du DERNIER propriétaire SD
+            if prev_role == 'owner' and new_role != 'owner':
+                owner_cnt = conn.run("SELECT COUNT(*) FROM public.profiles WHERE role = 'owner'")
+                total_owners = owner_cnt[0][0] if owner_cnt else 0
+                if total_owners <= 1:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail="Action interdite : impossible de rétrograder ou révoquer le dernier Propriétaire SD.",
+                    )
+
+            # 4. Mise à jour du rôle dans public.profiles
+            conn.run(
+                "UPDATE public.profiles SET role = :new_role, updated_at = NOW() WHERE id = :uid",
+                new_role=new_role,
+                uid=target_uid,
+            )
+
+            # 5. Si promu owner ou admin, assurer les entrées d'accès admin
+            if new_role == 'owner':
+                conn.run(
+                    """
+                    INSERT INTO public.admin_credentials (id, email, password_hash, is_super_admin, created_at, updated_at)
+                    VALUES (:uid, :email, 'managed_by_owner', true, NOW(), NOW())
+                    ON CONFLICT (id) DO UPDATE SET is_super_admin = true, updated_at = NOW()
+                    """,
+                    uid=target_uid,
+                    email=target_email,
+                )
+            elif new_role == 'user':
+                conn.run("DELETE FROM public.admin_credentials WHERE id = :uid", uid=target_uid)
+
+            # 6. Journal d'audit strict
+            AdminService.log_audit(
+                admin_id=actor_admin_id,
+                action="ADMIN_ROLE_UPDATED",
+                target_type="profile",
+                target_id=target_uid,
+                details={
+                    "actor_role": actor_role,
+                    "target_email": target_email,
+                    "target_name": target_name,
+                    "previous_role": prev_role,
+                    "new_role": new_role,
+                    "comment": payload.comment,
+                },
+                ip_address=ip_address,
+                conn=conn,
+            )
+
+        # Invalidation du cache de session pour propagation instantanée
+        invalidate_user_profile_cache(target_uid)
+
+        return AssignRoleResponse(
+            success=True,
+            user_id=target_uid,
+            email=target_email,
+            previous_role=prev_role,
+            new_role=new_role,
+            message=f"Le rôle de {target_email} a été mis à jour de '{prev_role}' vers '{new_role}'.",
+        )
+
+    @staticmethod
+    def revoke_role(
+        actor_admin_id: str,
+        actor_role: str,
+        target_user_id: str,
+        comment: Optional[str] = None,
+        ip_address: Optional[str] = None,
+    ) -> AssignRoleResponse:
+        """Révocation complète des privilèges administratifs d'un utilisateur."""
+        payload = AssignRoleRequest(
+            user_id=target_user_id,
+            role="user",
+            comment=comment or "Révocation des privilèges administratifs",
+        )
+        return AdminService.assign_or_update_role(
+            actor_admin_id=actor_admin_id,
+            actor_role=actor_role,
+            payload=payload,
+            ip_address=ip_address,
+        )
+
+    # ====================================================================
+    # MISSION 07 — PROTOCOLE D'ACCÈS EXCEPTIONNEL AUX CONVERSATIONS (CONFIDENTIALITÉ)
+    # ====================================================================
+
+    @staticmethod
+    def request_exceptional_conversation_access(
+        actor_admin_id: str,
+        actor_role: str,
+        payload: ExceptionalConversationAccessRequest,
+        ip_address: Optional[str] = None,
+    ) -> ExceptionalConversationAccessResponse:
+        """
+        Protocole hautement sécurisé d'accès exceptionnel et justifié à une conversation
+        dans le cadre strict d'un signalement, bug ou demande de support.
+        - ZÉRO affichage libre ou exploration passive de conversations privées.
+        - Justification obligatoire (min 15 caractères).
+        - Code de confirmation explicite 'CONFIRMER_ACCES_EXCEPTIONNEL'.
+        - Enregistrement immédiat dans la piste d'audit immuable.
+        - Pas de logs du contenu des messages dans les journaux applicatifs.
+        """
+        CONFIRMATION_REQUIRED = "CONFIRMER_ACCES_EXCEPTIONNEL"
+        if payload.confirmation_code.strip() != CONFIRMATION_REQUIRED:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Code de confirmation invalide. Veuillez saisir exactement '{CONFIRMATION_REQUIRED}'.",
+            )
+
+        if len(payload.justification.strip()) < 15:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Une justification explicite d'au moins 15 caractères est obligatoirement requise.",
+            )
+
+        if actor_role not in ('owner', 'admin', 'support'):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Accès interdit. Seuls le propriétaire, l'administrateur ou le support peuvent demander un accès exceptionnel.",
+            )
+
+        grant_id = str(uuid.uuid4())
+        now = datetime.now(timezone.utc)
+
+        with db_manager.connect() as conn:
+            # 1. Vérification que la conversation existe et appartient à l'utilisateur
+            conv_rows = conn.run(
+                """
+                SELECT id, title, user_id, created_at
+                FROM public.chat_conversations
+                WHERE id = :cid AND user_id = :uid
+                """,
+                cid=payload.conversation_id.strip(),
+                uid=payload.user_id.strip(),
+            )
+            if not conv_rows:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Conversation introuvable ou non associée à cet utilisateur.",
+                )
+
+            c_id, c_title, c_uid, c_created = conv_rows[0]
+
+            # 2. Récupération des messages
+            msg_rows = conn.run(
+                """
+                SELECT id, role, content, model, tokens_used, created_at
+                FROM public.chat_messages
+                WHERE conversation_id = :cid
+                ORDER BY created_at ASC
+                """,
+                cid=c_id,
+            )
+
+            messages_list = []
+            for m in msg_rows:
+                messages_list.append({
+                    "id": str(m[0]),
+                    "role": m[1],
+                    "content": m[2],
+                    "model": m[3],
+                    "tokens_used": m[4] or 0,
+                    "created_at": m[5].isoformat() if m[5] else None,
+                })
+
+            # 3. Journal d'audit strict et immuable
+            AdminService.log_audit(
+                admin_id=actor_admin_id,
+                action="EXCEPTIONAL_CONVERSATION_ACCESS",
+                target_type="conversation",
+                target_id=str(c_id),
+                details={
+                    "actor_role": actor_role,
+                    "target_user_id": payload.user_id,
+                    "ticket_or_incident_id": payload.ticket_or_incident_id,
+                    "justification": payload.justification,
+                    "grant_id": grant_id,
+                    "messages_count": len(messages_list),
+                },
+                ip_address=ip_address,
+                conn=conn,
+            )
+
+        return ExceptionalConversationAccessResponse(
+            conversation_id=str(c_id),
+            user_id=str(c_uid),
+            title=c_title or "Conversation",
+            created_at=c_created,
+            messages_count=len(messages_list),
+            messages=messages_list,
+            access_grant_id=grant_id,
+            granted_at=now,
+            justification=payload.justification,
+        )
 

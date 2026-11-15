@@ -42,7 +42,7 @@ def test_admin_login_valid_credentials():
     data = resp.json()
     assert "access_token" in data
     assert data["token_type"] == "bearer"
-    assert data["admin"]["role"] == "admin"
+    assert data["admin"]["role"] in ("admin", "owner")
     assert data["admin"]["email"] == creds["email"]
 
 
@@ -63,12 +63,13 @@ def test_admin_access_control_unauthenticated_and_non_admin():
 
     resp_forbidden = client.get("/api/v1/admin/stats", headers=user_headers)
     assert resp_forbidden.status_code == 403
-    assert "administrateur" in resp_forbidden.json()["detail"].lower()
+    detail = resp_forbidden.json()["detail"].lower()
+    assert "autoris" in detail or "privilèges" in detail or "administrateur" in detail
 
 
 def test_admin_stats_and_users_listing():
     """Vérifie la récupération des métriques consolidées et de la liste des utilisateurs."""
-    admin_token = create_admin_access_token("6e887b6b-3339-4297-89e0-d3ec2658a83a", "sekoudiaby433@gmail.com")
+    admin_token = create_admin_access_token("a16a6379-d44a-4f02-9183-99fa6de9d4a7", "sekoudiaby433@gmail.com")
     admin_headers = {"Authorization": f"Bearer {admin_token}"}
 
     # 1. Statistiques
@@ -103,7 +104,7 @@ def test_admin_user_suspension_and_reactivation_lifecycle():
     5. Réactivation par l'administrateur
     6. Vérification que l'utilisateur a de nouveau accès (HTTP 200)
     """
-    admin_token = create_admin_access_token("6e887b6b-3339-4297-89e0-d3ec2658a83a", "sekoudiaby433@gmail.com")
+    admin_token = create_admin_access_token("a16a6379-d44a-4f02-9183-99fa6de9d4a7", "sekoudiaby433@gmail.com")
     admin_headers = {"Authorization": f"Bearer {admin_token}"}
 
     test_uid = f"user-suspension-test-{uuid.uuid4().hex[:8]}"
@@ -153,7 +154,7 @@ def test_admin_user_tier_manual_adjustment():
     Vérifie qu'un administrateur peut modifier la formule d'un utilisateur (Free -> Premium -> Free)
     et que les quotas s'adaptent immédiatement (20 -> 500 -> 20).
     """
-    admin_token = create_admin_access_token("6e887b6b-3339-4297-89e0-d3ec2658a83a", "sekoudiaby433@gmail.com")
+    admin_token = create_admin_access_token("a16a6379-d44a-4f02-9183-99fa6de9d4a7", "sekoudiaby433@gmail.com")
     admin_headers = {"Authorization": f"Bearer {admin_token}"}
 
     test_uid = f"user-tier-test-{uuid.uuid4().hex[:8]}"
@@ -204,7 +205,7 @@ def test_admin_user_tier_manual_adjustment():
 
 def test_admin_providers_and_quotas_configuration():
     """Vérifie la consultation des providers IA et la mise à jour des paramètres de quotas."""
-    admin_token = create_admin_access_token("6e887b6b-3339-4297-89e0-d3ec2658a83a", "sekoudiaby433@gmail.com")
+    admin_token = create_admin_access_token("a16a6379-d44a-4f02-9183-99fa6de9d4a7", "sekoudiaby433@gmail.com")
     admin_headers = {"Authorization": f"Bearer {admin_token}"}
 
     # 1. Consultation des providers IA
@@ -255,7 +256,7 @@ def test_admin_providers_and_quotas_configuration():
 
 def test_admin_audit_logs_traceability():
     """Vérifie que les actions d'administration sont bien tracées dans la piste d'audit."""
-    admin_token = create_admin_access_token("6e887b6b-3339-4297-89e0-d3ec2658a83a", "sekoudiaby433@gmail.com")
+    admin_token = create_admin_access_token("a16a6379-d44a-4f02-9183-99fa6de9d4a7", "sekoudiaby433@gmail.com")
     admin_headers = {"Authorization": f"Bearer {admin_token}"}
 
     resp_audit = client.get("/api/v1/admin/logs/audit?limit=10", headers=admin_headers)
@@ -280,7 +281,7 @@ def test_admin_auth_status_endpoint():
 
 def test_admin_user_blocking_and_suspension_with_duration():
     """Vérifie le blocage permanent, la suspension temporaire avec motif et la réactivation."""
-    admin_token = create_admin_access_token("6e887b6b-3339-4297-89e0-d3ec2658a83a", "sekoudiaby433@gmail.com")
+    admin_token = create_admin_access_token("a16a6379-d44a-4f02-9183-99fa6de9d4a7", "sekoudiaby433@gmail.com")
     admin_headers = {"Authorization": f"Bearer {admin_token}"}
 
     test_uid = f"block-test-{uuid.uuid4().hex[:8]}"
@@ -338,7 +339,7 @@ def test_admin_user_blocking_and_suspension_with_duration():
 
 def test_admin_feedback_management_and_reply():
     """Vérifie le cycle de traitement d'un retour utilisateur : soumission, consultation, réponse avec notification."""
-    admin_token = create_admin_access_token("6e887b6b-3339-4297-89e0-d3ec2658a83a", "sekoudiaby433@gmail.com")
+    admin_token = create_admin_access_token("a16a6379-d44a-4f02-9183-99fa6de9d4a7", "sekoudiaby433@gmail.com")
     admin_headers = {"Authorization": f"Bearer {admin_token}"}
 
     test_uid = f"fb-user-{uuid.uuid4().hex[:8]}"
@@ -397,7 +398,7 @@ def test_admin_feedback_management_and_reply():
 
 def test_admin_alerts_and_system_settings():
     """Vérifie la consultation des alertes en temps réel et la modification des paramètres système."""
-    admin_token = create_admin_access_token("6e887b6b-3339-4297-89e0-d3ec2658a83a", "sekoudiaby433@gmail.com")
+    admin_token = create_admin_access_token("a16a6379-d44a-4f02-9183-99fa6de9d4a7", "sekoudiaby433@gmail.com")
     admin_headers = {"Authorization": f"Bearer {admin_token}"}
 
     # 1. Alertes système
@@ -428,7 +429,7 @@ def test_admin_alerts_and_system_settings():
 
 def test_admin_gateway_plan_update():
     """Vérifie la mise à jour des limites d'un plan SD officiel."""
-    admin_token = create_admin_access_token("6e887b6b-3339-4297-89e0-d3ec2658a83a", "sekoudiaby433@gmail.com")
+    admin_token = create_admin_access_token("a16a6379-d44a-4f02-9183-99fa6de9d4a7", "sekoudiaby433@gmail.com")
     admin_headers = {"Authorization": f"Bearer {admin_token}"}
 
     resp_patch = client.patch(
