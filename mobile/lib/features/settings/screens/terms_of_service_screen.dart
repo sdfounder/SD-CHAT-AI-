@@ -1,30 +1,39 @@
 import 'package:flutter/material.dart';
-import '../../../core/services/settings_service.dart';
 import '../../../core/i18n/settings_strings.dart';
-import '../../../core/theme/sd_chat_colors.dart';
+import '../../../core/services/settings_service.dart';
+import '../../../core/theme/sd_chat_palette_extension.dart';
+import '../../../core/theme/sd_chat_tokens.dart';
+import '../../../shared/widgets/sd_card.dart';
 
 class TermsOfServiceScreen extends StatelessWidget {
   const TermsOfServiceScreen({super.key});
 
   @override
   Widget build(BuildContext context) {
+    final colors = context.sdColors;
     final lang = SettingsService.instance.languageCode;
 
     return DefaultTabController(
       length: 4,
       child: Scaffold(
-        backgroundColor: SDChatColors.background,
+        backgroundColor: colors.background,
         appBar: AppBar(
+          backgroundColor: colors.surface,
+          elevation: 0,
           title: Text(
             SettingsStrings.t('terms_title', lang),
-            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+            style: TextStyle(
+              fontSize: 18,
+              fontWeight: FontWeight.w700,
+              color: colors.textPrimary,
+            ),
           ),
           bottom: TabBar(
             isScrollable: true,
             tabAlignment: TabAlignment.start,
-            indicatorColor: SDChatColors.primary,
-            labelColor: SDChatColors.primary,
-            unselectedLabelColor: SDChatColors.textMuted,
+            indicatorColor: colors.accent,
+            labelColor: colors.accent,
+            unselectedLabelColor: colors.textMuted,
             labelStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
             tabs: [
               Tab(text: SettingsStrings.t('tab_privacy', lang)),
@@ -37,6 +46,7 @@ class TermsOfServiceScreen extends StatelessWidget {
         body: TabBarView(
           children: [
             _buildDocView(
+              colors: colors,
               title: 'Politique de Confidentialité de SD CHAT AI',
               updatedAt: 'Dernière mise à jour : Septembre 2026',
               sections: [
@@ -63,6 +73,7 @@ class TermsOfServiceScreen extends StatelessWidget {
               ],
             ),
             _buildDocView(
+              colors: colors,
               title: 'Licence Logicielle et Conditions d\'Usage',
               updatedAt: 'Version 1.0 — 2026',
               sections: [
@@ -84,6 +95,7 @@ class TermsOfServiceScreen extends StatelessWidget {
               ],
             ),
             _buildDocView(
+              colors: colors,
               title: 'À Propos de SD et de Sekou Diaby',
               updatedAt: 'Vision Officielle 2026',
               sections: [
@@ -105,13 +117,14 @@ class TermsOfServiceScreen extends StatelessWidget {
               ],
             ),
             _buildDocView(
+              colors: colors,
               title: 'Règles relatives aux Abonnements et Paiements',
               updatedAt: 'Applicable dès la souscription',
               sections: [
                 _DocSection(
                   title: '1. Formules et Tarifs',
                   content:
-                      'SD CHAT AI propose une formule Gratuite avec quotas quotidiens et une formule SD Premium (19,99 € / mois) débloquant l\'accès illimité aux modèles d\'IA d\'élite, la vitesse de streaming maximale et la priorité sur les serveurs.',
+                      'SD CHAT AI propose une formule Gratuite avec quotas quotidiens et des formules payantes débloquant davantage de requêtes, la sélection manuelle de modèles et la priorité sur les serveurs.',
                 ),
                 _DocSection(
                   title: '2. Modalités de Règlement',
@@ -132,61 +145,65 @@ class TermsOfServiceScreen extends StatelessWidget {
   }
 
   Widget _buildDocView({
+    required SDChatPaletteExtension colors,
     required String title,
     required String updatedAt,
     required List<_DocSection> sections,
   }) {
-    return ListView(
-      padding: const EdgeInsets.all(20),
-      children: [
-        Text(
-          title,
-          style: const TextStyle(
-            fontSize: 18,
-            fontWeight: FontWeight.w700,
-            color: SDChatColors.textPrimary,
-          ),
-        ),
-        const SizedBox(height: 4),
-        Text(
-          updatedAt,
-          style: const TextStyle(fontSize: 12, color: SDChatColors.textMuted),
-        ),
-        const SizedBox(height: 20),
-        for (final sec in sections) ...[
-          Container(
-            margin: const EdgeInsets.only(bottom: 16),
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: SDChatColors.surface,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: SDChatColors.borderSubtle, width: 0.8),
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: SDBreakpoints.contentMaxWidth),
+        child: ListView(
+          padding: const EdgeInsets.all(SDSpacing.xl),
+          children: [
+            Text(
+              title,
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w700,
+                color: colors.textPrimary,
+              ),
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  sec.title,
-                  style: const TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w600,
-                    color: SDChatColors.primary,
+            const SizedBox(height: SDSpacing.xs),
+            Text(
+              updatedAt,
+              style: TextStyle(fontSize: 12, color: colors.textMuted),
+            ),
+            const SizedBox(height: SDSpacing.xl),
+            for (final sec in sections) ...[
+              Padding(
+                padding: const EdgeInsets.only(bottom: SDSpacing.lg),
+                child: SDCard(
+                  padding: const EdgeInsets.all(SDSpacing.lg),
+                  borderRadius: SDRadius.md,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        sec.title,
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                          color: colors.accent,
+                        ),
+                      ),
+                      const SizedBox(height: SDSpacing.sm),
+                      Text(
+                        sec.content,
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: colors.textSecondary,
+                          height: 1.5,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-                const SizedBox(height: 8),
-                Text(
-                  sec.content,
-                  style: const TextStyle(
-                    fontSize: 13,
-                    color: SDChatColors.textSecondary,
-                    height: 1.5,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ],
+              ),
+            ],
+          ],
+        ),
+      ),
     );
   }
 }

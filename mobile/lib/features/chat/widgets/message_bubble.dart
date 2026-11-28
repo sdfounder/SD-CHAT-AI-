@@ -2,7 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:markdown/markdown.dart' as md;
-import '../../../core/theme/sd_chat_colors.dart';
+import '../../../core/theme/sd_chat_palette_extension.dart';
+import '../../../core/theme/sd_chat_tokens.dart';
 import '../../../core/config/app_config.dart';
 import '../../../core/services/sync_service.dart';
 import '../../../core/services/settings_service.dart';
@@ -12,11 +13,13 @@ import '../../../shared/widgets/sd_chat_logo_widget.dart';
 
 class MessageBubble extends StatefulWidget {
   final ChatMessage message;
+  final String? contentOverride;
   final void Function(ChatMessage message)? onEdit;
 
   const MessageBubble({
     super.key,
     required this.message,
+    this.contentOverride,
     this.onEdit,
   });
 
@@ -28,6 +31,7 @@ class _MessageBubbleState extends State<MessageBubble> {
   bool _copied = false;
 
   void _copyToClipboard(String text, {String label = 'Message copié'}) {
+    final colors = context.sdColors;
     HapticFeedback.lightImpact();
     Clipboard.setData(ClipboardData(text: text));
     setState(() => _copied = true);
@@ -37,8 +41,8 @@ class _MessageBubbleState extends State<MessageBubble> {
       SnackBar(
         content: Row(
           children: [
-            const Icon(Icons.check_circle_rounded, color: SDChatColors.success, size: 16),
-            const SizedBox(width: 8),
+            Icon(Icons.check_circle_rounded, color: colors.success, size: 16),
+            const SizedBox(width: SDSpacing.sm),
             Text(label),
           ],
         ),
@@ -66,15 +70,15 @@ class _MessageBubbleState extends State<MessageBubble> {
         ? _buildUserBubble(context)
         : _buildAssistantMessage(context);
 
-    // Ne pas relancer l'animation d'entrée pendant le streaming actif pour préserver le GPU
-    if (widget.message.isStreaming) {
+    // Ne pas relancer l'animation d'entrée pendant le streaming actif ou si animations désactivées
+    if (widget.message.isStreaming || context.sdReduceMotion) {
       return content;
     }
 
     return TweenAnimationBuilder<double>(
       tween: Tween<double>(begin: 0.0, end: 1.0),
-      duration: const Duration(milliseconds: 200),
-      curve: Curves.easeOutCubic,
+      duration: SDMotion.normal,
+      curve: SDMotion.curve,
       builder: (context, value, child) {
         return Opacity(
           opacity: value,
@@ -89,17 +93,23 @@ class _MessageBubbleState extends State<MessageBubble> {
   }
 
   Widget _buildUserBubble(BuildContext context) {
-    final hasContent = widget.message.content.trim().isNotEmpty;
+    final colors = context.sdColors;
+    final effectiveContent = widget.contentOverride ?? widget.message.content;
+    final hasContent = effectiveContent.trim().isNotEmpty;
     final hasAttachments = widget.message.attachments.isNotEmpty;
 
     return Align(
       alignment: Alignment.centerRight,
       child: Container(
-        margin: const EdgeInsets.only(top: 8, bottom: 8, left: 44, right: 16),
+        margin: const EdgeInsets.only(
+          top: SDSpacing.sm,
+          bottom: SDSpacing.sm,
+          left: 44,
+          right: SDSpacing.lg,
+        ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.end,
           children: [
-            // Affichage des pièces jointes
             if (hasAttachments)
               MessageAttachmentsView(
                 attachments: widget.message.attachments,
@@ -108,9 +118,9 @@ class _MessageBubbleState extends State<MessageBubble> {
 
             if (hasContent)
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                padding: const EdgeInsets.symmetric(horizontal: SDSpacing.lg, vertical: SDSpacing.md),
                 decoration: BoxDecoration(
-                  gradient: SDChatColors.userBubbleGradient,
+                  color: colors.userBubble,
                   borderRadius: const BorderRadius.only(
                     topLeft: Radius.circular(18),
                     topRight: Radius.circular(18),
@@ -118,83 +128,90 @@ class _MessageBubbleState extends State<MessageBubble> {
                     bottomRight: Radius.circular(5),
                   ),
                   border: Border.all(
-                    color: SDChatColors.userBubbleBorder,
+                    color: colors.userBubbleBorder,
                     width: 0.8,
                   ),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.25),
-                      blurRadius: 10,
-                      offset: const Offset(0, 3),
-                    ),
-                  ],
                 ),
                 child: SelectableText(
-                  widget.message.content,
+                  effectiveContent,
                   style: TextStyle(
-                    color: SDChatColors.textPrimary,
+                    color: colors.textPrimary,
                     fontSize: 15 * SettingsService.instance.fontScale,
                     height: 1.48,
                     letterSpacing: -0.1,
                   ),
                 ),
               ),
-            const SizedBox(height: 4),
+            const SizedBox(height: SDSpacing.xs),
 
             // Barre d'actions sous le message utilisateur
             Row(
               mainAxisSize: MainAxisSize.min,
               children: [
                 if (widget.onEdit != null)
-                  InkWell(
-                    onTap: () {
-                      HapticFeedback.selectionClick();
-                      widget.onEdit!(widget.message);
-                    },
-                    borderRadius: BorderRadius.circular(6),
-                    child: const Padding(
-                      padding: EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(Icons.edit_outlined, size: 14, color: SDChatColors.textMuted),
-                          SizedBox(width: 4),
-                          Text(
-                            'Modifier',
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              color: SDChatColors.textMuted,
-                              fontWeight: FontWeight.w500,
-                            ),
+                  Semantics(
+                    button: true,
+                    label: 'Modifier le message',
+                    child: Tooltip(
+                      message: 'Modifier',
+                      child: InkWell(
+                        onTap: () {
+                          HapticFeedback.selectionClick();
+                          widget.onEdit!(widget.message);
+                        },
+                        borderRadius: BorderRadius.circular(SDRadius.xs),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: SDSpacing.sm, vertical: SDSpacing.xs),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.edit_outlined, size: 14, color: colors.textMuted),
+                              const SizedBox(width: SDSpacing.xs),
+                              Text(
+                                'Modifier',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  color: colors.textMuted,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ],
                           ),
-                        ],
+                        ),
                       ),
                     ),
                   ),
-                const SizedBox(width: 4),
-                InkWell(
-                  onTap: () => _copyToClipboard(widget.message.content, label: 'Message copié'),
-                  borderRadius: BorderRadius.circular(6),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          _copied ? Icons.check_rounded : Icons.copy_outlined,
-                          size: 14,
-                          color: _copied ? SDChatColors.success : SDChatColors.textMuted,
+                const SizedBox(width: SDSpacing.xs),
+                Semantics(
+                  button: true,
+                  label: 'Copier le message',
+                  child: Tooltip(
+                    message: 'Copier',
+                    child: InkWell(
+                      onTap: () => _copyToClipboard(effectiveContent, label: 'Message copié'),
+                      borderRadius: BorderRadius.circular(SDRadius.xs),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: SDSpacing.sm, vertical: SDSpacing.xs),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              _copied ? Icons.check_rounded : Icons.copy_outlined,
+                              size: 14,
+                              color: _copied ? colors.success : colors.textMuted,
+                            ),
+                            const SizedBox(width: SDSpacing.xs),
+                            Text(
+                              _copied ? 'Copié' : 'Copier',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: _copied ? colors.success : colors.textMuted,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ],
                         ),
-                        const SizedBox(width: 4),
-                        Text(
-                          _copied ? 'Copié' : 'Copier',
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            color: _copied ? SDChatColors.success : SDChatColors.textMuted,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                      ],
+                      ),
                     ),
                   ),
                 ),
@@ -207,10 +224,12 @@ class _MessageBubbleState extends State<MessageBubble> {
   }
 
   Widget _buildAssistantMessage(BuildContext context) {
+    final colors = context.sdColors;
     final isStreaming = widget.message.isStreaming;
+    final effectiveContent = widget.contentOverride ?? widget.message.content;
 
     return Container(
-      margin: const EdgeInsets.symmetric(vertical: 10, horizontal: 16),
+      margin: const EdgeInsets.symmetric(vertical: SDSpacing.md - 2, horizontal: SDSpacing.lg),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -220,108 +239,108 @@ class _MessageBubbleState extends State<MessageBubble> {
               Container(
                 padding: const EdgeInsets.all(5),
                 decoration: BoxDecoration(
-                  color: SDChatColors.surfaceHighlight,
+                  color: colors.surfaceHighlight,
                   shape: BoxShape.circle,
                   border: Border.all(
-                    color: SDChatColors.primary.withValues(alpha: 0.4),
+                    color: colors.accent.withValues(alpha: 0.4),
                     width: 1,
                   ),
-                  boxShadow: [
-                    BoxShadow(
-                      color: SDChatColors.primary.withValues(alpha: 0.15),
-                      blurRadius: 10,
-                      spreadRadius: 1,
-                    ),
-                  ],
                 ),
                 child: const SDChatLogo(
                   size: 15,
                   withGlow: false,
                 ),
               ),
-              const SizedBox(width: 10),
-              const Text(
+              const SizedBox(width: SDSpacing.md - 2),
+              Text(
                 'SD CHAT AI',
                 style: TextStyle(
-                  color: SDChatColors.primary,
+                  color: colors.accent,
                   fontWeight: FontWeight.w700,
                   fontSize: 13,
                   letterSpacing: 0.4,
                 ),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: SDSpacing.sm),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                 decoration: BoxDecoration(
-                  color: SDChatColors.surfaceElevated,
-                  borderRadius: BorderRadius.circular(6),
-                  border: Border.all(color: SDChatColors.borderSubtle, width: 0.6),
+                  color: colors.surfaceSecondary,
+                  borderRadius: BorderRadius.circular(SDRadius.xs),
+                  border: Border.all(color: colors.border, width: 0.6),
                 ),
                 child: Text(
                   _formatModelName(),
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 10.5,
                     fontWeight: FontWeight.w500,
-                    color: SDChatColors.textMuted,
+                    color: colors.textMuted,
                   ),
                 ),
               ),
               if (isStreaming) ...[
-                const SizedBox(width: 8),
-                const SizedBox(
+                const SizedBox(width: SDSpacing.sm),
+                SizedBox(
                   width: 10,
                   height: 10,
                   child: CircularProgressIndicator(
                     strokeWidth: 1.6,
-                    color: SDChatColors.primary,
+                    color: colors.accent,
                   ),
                 ),
               ],
             ],
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: SDSpacing.md - 2),
 
           // Contenu du message rendu en Markdown riche
           Padding(
-            padding: const EdgeInsets.only(left: 4.0),
-            child: _buildMarkdownContent(context, widget.message.content, isStreaming),
+            padding: const EdgeInsets.only(left: SDSpacing.xs),
+            child: _buildMarkdownContent(context, effectiveContent, isStreaming),
           ),
 
           // Barre d'actions sous la réponse finalisée
-          if (!isStreaming && widget.message.content.isNotEmpty) ...[
-            const SizedBox(height: 8),
+          if (!isStreaming && effectiveContent.isNotEmpty) ...[
+            const SizedBox(height: SDSpacing.sm),
             Padding(
-              padding: const EdgeInsets.only(left: 4.0),
+              padding: const EdgeInsets.only(left: SDSpacing.xs),
               child: Row(
                 children: [
-                  InkWell(
-                    onTap: () => _copyToClipboard(widget.message.content, label: 'Réponse copiée'),
-                    borderRadius: BorderRadius.circular(8),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                      decoration: BoxDecoration(
-                        color: SDChatColors.surfaceElevated,
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: SDChatColors.borderSubtle, width: 0.8),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            _copied ? Icons.check_rounded : Icons.copy_rounded,
-                            size: 13,
-                            color: _copied ? SDChatColors.success : SDChatColors.textSecondary,
+                  Semantics(
+                    button: true,
+                    label: 'Copier la réponse',
+                    child: Tooltip(
+                      message: 'Copier la réponse',
+                      child: InkWell(
+                        onTap: () => _copyToClipboard(effectiveContent, label: 'Réponse copiée'),
+                        borderRadius: BorderRadius.circular(SDRadius.sm),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: SDSpacing.md - 2, vertical: 5),
+                          decoration: BoxDecoration(
+                            color: colors.surfaceSecondary,
+                            borderRadius: BorderRadius.circular(SDRadius.sm),
+                            border: Border.all(color: colors.border, width: 0.8),
                           ),
-                          const SizedBox(width: 5),
-                          Text(
-                            _copied ? 'Copié' : 'Copier',
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w500,
-                              color: _copied ? SDChatColors.success : SDChatColors.textSecondary,
-                            ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                _copied ? Icons.check_rounded : Icons.copy_rounded,
+                                size: 13,
+                                color: _copied ? colors.success : colors.textSecondary,
+                              ),
+                              const SizedBox(width: 5),
+                              Text(
+                                _copied ? 'Copié' : 'Copier',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w500,
+                                  color: _copied ? colors.success : colors.textSecondary,
+                                ),
+                              ),
+                            ],
                           ),
-                        ],
+                        ),
                       ),
                     ),
                   ),
@@ -339,73 +358,74 @@ class _MessageBubbleState extends State<MessageBubble> {
       return const SizedBox.shrink();
     }
 
+    final colors = context.sdColors;
     final scale = SettingsService.instance.fontScale;
     final theme = Theme.of(context);
     final markdownStyle = MarkdownStyleSheet.fromTheme(theme).copyWith(
       p: TextStyle(
-        color: SDChatColors.textPrimary,
+        color: colors.textPrimary,
         fontSize: 15.5 * scale,
         height: 1.58,
         letterSpacing: -0.1,
       ),
       h1: TextStyle(
-        color: SDChatColors.secondaryLight,
+        color: colors.textPrimary,
         fontSize: 21 * scale,
         fontWeight: FontWeight.w700,
         height: 1.35,
         letterSpacing: -0.4,
       ),
       h2: TextStyle(
-        color: SDChatColors.secondaryLight,
+        color: colors.textPrimary,
         fontSize: 18.5 * scale,
         fontWeight: FontWeight.w600,
         height: 1.35,
         letterSpacing: -0.3,
       ),
       h3: TextStyle(
-        color: SDChatColors.secondaryLight,
+        color: colors.textPrimary,
         fontSize: 16.5 * scale,
         fontWeight: FontWeight.w600,
         height: 1.35,
       ),
       code: TextStyle(
-        backgroundColor: SDChatColors.surfaceHighlight,
-        color: SDChatColors.primaryBright,
+        backgroundColor: colors.surfaceHighlight,
+        color: colors.accent,
         fontFamily: 'monospace',
         fontSize: 13.5 * scale,
       ),
       blockquote: TextStyle(
-        color: SDChatColors.textSecondary,
+        color: colors.textSecondary,
         fontStyle: FontStyle.italic,
         fontSize: 14 * scale,
         height: 1.45,
       ),
       blockquoteDecoration: BoxDecoration(
-        color: SDChatColors.surfaceHighlight.withValues(alpha: 0.3),
+        color: colors.surfaceHighlight.withValues(alpha: 0.35),
         borderRadius: const BorderRadius.only(
           topRight: Radius.circular(8),
           bottomRight: Radius.circular(8),
         ),
-        border: const Border(
-          left: BorderSide(color: SDChatColors.primary, width: 3),
+        border: Border(
+          left: BorderSide(color: colors.accent, width: 3),
         ),
       ),
       listBullet: TextStyle(
-        color: SDChatColors.primary,
+        color: colors.accent,
         fontSize: 15 * scale,
         fontWeight: FontWeight.bold,
       ),
       tableBorder: TableBorder.all(
-        color: SDChatColors.borderMedium,
+        color: colors.borderMedium,
         width: 0.8,
       ),
       tableHead: TextStyle(
-        color: SDChatColors.primaryBright,
+        color: colors.accent,
         fontWeight: FontWeight.w600,
         fontSize: 13.5 * scale,
       ),
       tableBody: TextStyle(
-        color: SDChatColors.textPrimary,
+        color: colors.textPrimary,
         fontSize: 13.5 * scale,
       ),
     );
@@ -413,17 +433,18 @@ class _MessageBubbleState extends State<MessageBubble> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        MarkdownBody(
-          data: content,
-          selectable: true,
-          styleSheet: markdownStyle,
-          builders: {
-            'pre': _CodeElementBuilder(context),
-          },
+        SelectionArea(
+          child: MarkdownBody(
+            data: content,
+            styleSheet: markdownStyle,
+            builders: {
+              'code': _CodeElementBuilder(context),
+            },
+          ),
         ),
         if (isStreaming)
           const Padding(
-            padding: EdgeInsets.only(top: 4.0),
+            padding: EdgeInsets.only(top: SDSpacing.xs),
             child: _StreamingPulseCursor(),
           ),
       ],
@@ -459,16 +480,19 @@ class _StreamingPulseCursorState extends State<_StreamingPulseCursor>
 
   @override
   Widget build(BuildContext context) {
+    final colors = context.sdColors;
+    final reduceMotion = context.sdReduceMotion;
+
     return AnimatedBuilder(
       animation: _anim,
       builder: (context, child) {
         return Opacity(
-          opacity: 0.2 + 0.8 * _anim.value,
+          opacity: reduceMotion ? 0.9 : 0.2 + 0.8 * _anim.value,
           child: Container(
             width: 8,
             height: 15,
             decoration: BoxDecoration(
-              color: SDChatColors.primary,
+              color: colors.accent,
               borderRadius: BorderRadius.circular(2),
             ),
           ),
@@ -483,28 +507,25 @@ class _CodeElementBuilder extends MarkdownElementBuilder {
   _CodeElementBuilder(this.context);
 
   @override
-  bool isBlockElement() => true;
-
-  @override
   Widget? visitElementAfterWithContext(
     BuildContext context,
     md.Element element,
     TextStyle? preferredStyle,
     TextStyle? parentStyle,
   ) {
-    String language = 'code';
-    if (element.children != null && element.children!.isNotEmpty) {
-      final child = element.children!.first;
-      if (child is md.Element && child.attributes.containsKey('class')) {
-        final cl = child.attributes['class'] ?? '';
-        if (cl.startsWith('language-')) {
-          language = cl.substring('language-'.length);
-        }
-      }
+    final rawText = element.textContent;
+    final className = element.attributes['class'] ?? '';
+    final isFencedBlock = rawText.contains('\n') || className.startsWith('language-');
+    if (!isFencedBlock) {
+      return null;
     }
 
-    final codeText = element.textContent.trim();
-    return _CodeBlockCard(code: codeText, language: language);
+    String language = 'code';
+    if (className.startsWith('language-')) {
+      language = className.substring('language-'.length);
+    }
+
+    return _CodeBlockCard(code: rawText.trim(), language: language);
   }
 }
 
@@ -522,21 +543,22 @@ class _CodeBlockCardState extends State<_CodeBlockCard> {
   bool _copied = false;
 
   void _copy() {
+    final colors = context.sdColors;
     HapticFeedback.lightImpact();
     Clipboard.setData(ClipboardData(text: widget.code));
     setState(() => _copied = true);
 
     ScaffoldMessenger.of(context).hideCurrentSnackBar();
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
+      SnackBar(
         content: Row(
           children: [
-            Icon(Icons.check_circle_rounded, color: SDChatColors.success, size: 16),
-            SizedBox(width: 8),
-            Text('Code copié dans le presse-papier'),
+            Icon(Icons.check_circle_rounded, color: colors.success, size: 16),
+            const SizedBox(width: SDSpacing.sm),
+            const Text('Code copié dans le presse-papier'),
           ],
         ),
-        duration: Duration(seconds: 2),
+        duration: const Duration(seconds: 2),
       ),
     );
 
@@ -547,29 +569,24 @@ class _CodeBlockCardState extends State<_CodeBlockCard> {
 
   @override
   Widget build(BuildContext context) {
+    final colors = context.sdColors;
+
     return Container(
-      margin: const EdgeInsets.symmetric(vertical: 8),
+      margin: const EdgeInsets.symmetric(vertical: SDSpacing.sm),
       decoration: BoxDecoration(
-        color: SDChatColors.codeBackground,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: SDChatColors.codeBorder, width: 1),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.3),
-            blurRadius: 10,
-            offset: const Offset(0, 3),
-          ),
-        ],
+        color: colors.codeBackground,
+        borderRadius: BorderRadius.circular(SDRadius.md),
+        border: Border.all(color: colors.codeBorder, width: 1),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           // En-tête du bloc de code
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-            decoration: const BoxDecoration(
-              color: SDChatColors.surfaceHighlight,
-              borderRadius: BorderRadius.vertical(top: Radius.circular(11)),
+            padding: const EdgeInsets.symmetric(horizontal: SDSpacing.md + 2, vertical: 7),
+            decoration: BoxDecoration(
+              color: colors.surfaceHighlight,
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(11)),
             ),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -579,16 +596,16 @@ class _CodeBlockCardState extends State<_CodeBlockCard> {
                     Container(
                       width: 8,
                       height: 8,
-                      decoration: const BoxDecoration(
-                        color: SDChatColors.primary,
+                      decoration: BoxDecoration(
+                        color: colors.accent,
                         shape: BoxShape.circle,
                       ),
                     ),
-                    const SizedBox(width: 8),
+                    const SizedBox(width: SDSpacing.sm),
                     Text(
                       widget.language.toUpperCase(),
-                      style: const TextStyle(
-                        color: SDChatColors.secondary,
+                      style: TextStyle(
+                        color: colors.textSecondary,
                         fontSize: 11.5,
                         fontFamily: 'monospace',
                         fontWeight: FontWeight.w700,
@@ -597,32 +614,39 @@ class _CodeBlockCardState extends State<_CodeBlockCard> {
                     ),
                   ],
                 ),
-                InkWell(
-                  onTap: _copy,
-                  borderRadius: BorderRadius.circular(6),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                    child: AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 200),
-                      child: Row(
-                        key: ValueKey<bool>(_copied),
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            _copied ? Icons.check_rounded : Icons.copy_rounded,
-                            size: 13,
-                            color: _copied ? SDChatColors.success : SDChatColors.primary,
+                Semantics(
+                  button: true,
+                  label: 'Copier le code',
+                  child: Tooltip(
+                    message: 'Copier le code',
+                    child: InkWell(
+                      onTap: _copy,
+                      borderRadius: BorderRadius.circular(SDRadius.xs),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: SDSpacing.sm, vertical: 3),
+                        child: AnimatedSwitcher(
+                          duration: context.sdReduceMotion ? Duration.zero : SDMotion.fast,
+                          child: Row(
+                            key: ValueKey<bool>(_copied),
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                _copied ? Icons.check_rounded : Icons.copy_rounded,
+                                size: 13,
+                                color: _copied ? colors.success : colors.accent,
+                              ),
+                              const SizedBox(width: 5),
+                              Text(
+                                _copied ? 'Copié !' : 'Copier',
+                                style: TextStyle(
+                                  color: _copied ? colors.success : colors.accent,
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
                           ),
-                          const SizedBox(width: 5),
-                          Text(
-                            _copied ? 'Copié !' : 'Copier',
-                            style: TextStyle(
-                              color: _copied ? SDChatColors.success : SDChatColors.primary,
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ],
+                        ),
                       ),
                     ),
                   ),
@@ -632,15 +656,15 @@ class _CodeBlockCardState extends State<_CodeBlockCard> {
           ),
           // Corps de code avec défilement horizontal fluide
           Padding(
-            padding: const EdgeInsets.all(14),
+            padding: const EdgeInsets.all(SDSpacing.md + 2),
             child: SingleChildScrollView(
               scrollDirection: Axis.horizontal,
               child: SelectableText(
                 widget.code,
-                style: const TextStyle(
+                style: TextStyle(
                   fontFamily: 'monospace',
                   fontSize: 13.5,
-                  color: SDChatColors.secondary,
+                  color: colors.textPrimary,
                   height: 1.48,
                 ),
               ),

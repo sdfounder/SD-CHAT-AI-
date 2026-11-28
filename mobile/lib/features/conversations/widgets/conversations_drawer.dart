@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../../core/theme/sd_chat_colors.dart';
+import '../../../core/theme/sd_chat_palette_extension.dart';
+import '../../../core/theme/sd_chat_tokens.dart';
 import '../../../core/services/auth_service.dart';
 import '../../../core/services/chat_api_service.dart';
 import '../../../core/services/sync_service.dart';
@@ -16,6 +18,7 @@ class ConversationsDrawer extends StatefulWidget {
   final ValueChanged<Conversation> onSelectConversation;
   final VoidCallback onNewChat;
   final ValueChanged<String>? onConversationRenamed;
+  final bool isEmbedded;
 
   const ConversationsDrawer({
     super.key,
@@ -23,6 +26,7 @@ class ConversationsDrawer extends StatefulWidget {
     required this.onSelectConversation,
     required this.onNewChat,
     this.onConversationRenamed,
+    this.isEmbedded = false,
   });
 
   @override
@@ -47,6 +51,7 @@ class _ConversationsDrawerState extends State<ConversationsDrawer> {
   }
 
   Future<void> _loadConversations() async {
+    if (!mounted) return;
     setState(() {
       _isLoading = true;
       _hasError = false;
@@ -217,15 +222,22 @@ class _ConversationsDrawerState extends State<ConversationsDrawer> {
     }
   }
 
+  void _closeDrawerIfNeeded() {
+    if (!mounted) return;
+    final scaffold = Scaffold.maybeOf(context);
+    if (scaffold != null && scaffold.isDrawerOpen) {
+      scaffold.closeDrawer();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    final colors = context.sdColors;
     final displayedList = _displayedConversations;
     final archivedCount = _allConversations.where((c) => c.isArchived).length;
     final activeCount = _allConversations.where((c) => !c.isArchived).length;
 
-    return Drawer(
-      backgroundColor: SDChatColors.canvas,
-      child: SafeArea(
+    final drawerContent = SafeArea(
         child: Column(
           children: [
             // En-tête officiel SD CHAT AI
@@ -235,12 +247,12 @@ class _ConversationsDrawerState extends State<ConversationsDrawer> {
                 children: [
                   const SDChatLogo(size: 26, withGlow: true),
                   const SizedBox(width: 10),
-                  const Text(
+                  Text(
                     'SD CHAT AI',
                     style: TextStyle(
                       fontSize: 16,
                       fontWeight: FontWeight.w800,
-                      color: SDChatColors.textPrimary,
+                      color: colors.textPrimary,
                       letterSpacing: -0.3,
                     ),
                   ),
@@ -251,39 +263,35 @@ class _ConversationsDrawerState extends State<ConversationsDrawer> {
             // Bouton "+ Nouveau Chat"
             Padding(
               padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
-              child: InkWell(
-                onTap: () {
-                  HapticFeedback.lightImpact();
-                  Navigator.pop(context);
-                  widget.onNewChat();
-                },
+              child: Semantics(
+                button: true,
+                label: 'Nouveau chat',
+                child: InkWell(
+                  onTap: () {
+                    HapticFeedback.lightImpact();
+                    _closeDrawerIfNeeded();
+                    widget.onNewChat();
+                  },
                 borderRadius: BorderRadius.circular(14),
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
                   decoration: BoxDecoration(
-                    color: SDChatColors.surfaceElevated,
-                    borderRadius: BorderRadius.circular(14),
+                    color: colors.surfaceSecondary,
+                    borderRadius: BorderRadius.circular(SDRadius.md + 2),
                     border: Border.all(
-                      color: SDChatColors.primary.withValues(alpha: 0.55),
+                      color: colors.accent.withValues(alpha: 0.55),
                       width: 1.2,
                     ),
-                    boxShadow: [
-                      BoxShadow(
-                        color: SDChatColors.primary.withValues(alpha: 0.12),
-                        blurRadius: 14,
-                        offset: const Offset(0, 2),
-                      ),
-                    ],
                   ),
-                  child: const Row(
+                  child: Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      Icon(Icons.add_rounded, color: SDChatColors.primary, size: 21),
-                      SizedBox(width: 8),
+                      Icon(Icons.add_rounded, color: colors.accent, size: 21),
+                      const SizedBox(width: SDSpacing.sm),
                       Text(
                         'Nouveau chat',
                         style: TextStyle(
-                          color: SDChatColors.primary,
+                          color: colors.accent,
                           fontSize: 14.5,
                           fontWeight: FontWeight.w700,
                           letterSpacing: 0.2,
@@ -292,6 +300,7 @@ class _ConversationsDrawerState extends State<ConversationsDrawer> {
                     ],
                   ),
                 ),
+              ),
               ),
             ),
 
@@ -406,8 +415,8 @@ class _ConversationsDrawerState extends State<ConversationsDrawer> {
                     )
                   : _hasError && _allConversations.isEmpty
                       ? Center(
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 24),
+                          child: SingleChildScrollView(
+                            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
                             child: Column(
                               mainAxisSize: MainAxisSize.min,
                               children: [
@@ -583,7 +592,7 @@ class _ConversationsDrawerState extends State<ConversationsDrawer> {
                                     ],
                                   ),
                                   onTap: () {
-                                    Navigator.pop(context);
+                                    _closeDrawerIfNeeded();
                                     widget.onSelectConversation(conv);
                                   },
                                 ),
@@ -597,7 +606,7 @@ class _ConversationsDrawerState extends State<ConversationsDrawer> {
                 padding: const EdgeInsets.symmetric(horizontal: 14.0, vertical: 8.0),
                 child: InkWell(
                   onTap: () {
-                    Navigator.pop(context);
+                    _closeDrawerIfNeeded();
                     QuotaDialog.show(context, _userQuota!, onRefresh: _loadConversations);
                   },
                   borderRadius: BorderRadius.circular(12),
@@ -696,7 +705,7 @@ class _ConversationsDrawerState extends State<ConversationsDrawer> {
                 ),
                 trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 12, color: SDChatColors.textMuted),
                 onTap: () {
-                  Navigator.pop(context);
+                  _closeDrawerIfNeeded();
                   Navigator.of(context).push(
                     MaterialPageRoute(builder: (_) => const PremiumScreen()),
                   ).then((_) => _loadConversations());
@@ -726,14 +735,14 @@ class _ConversationsDrawerState extends State<ConversationsDrawer> {
                 ),
                 trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 12, color: SDChatColors.textMuted),
                 onTap: () {
-                  Navigator.pop(context);
+                  _closeDrawerIfNeeded();
                   Navigator.of(context).push(
                     MaterialPageRoute(builder: (_) => const SettingsScreen()),
                   ).then((_) => _loadConversations());
                 },
               ),
             ),
-            const Divider(color: SDChatColors.borderSubtle, height: 1),
+            Divider(color: colors.border, height: 1),
 
             // Pied de page Utilisateur cliquable -> Paramètres
             Padding(
@@ -741,7 +750,7 @@ class _ConversationsDrawerState extends State<ConversationsDrawer> {
               child: InkWell(
                 borderRadius: BorderRadius.circular(10),
                 onTap: () {
-                  Navigator.pop(context);
+                  _closeDrawerIfNeeded();
                   Navigator.of(context).push(
                     MaterialPageRoute(builder: (_) => const SettingsScreen()),
                   ).then((_) => _loadConversations());
@@ -752,12 +761,12 @@ class _ConversationsDrawerState extends State<ConversationsDrawer> {
                     children: [
                       CircleAvatar(
                         radius: 16,
-                        backgroundColor: SDChatColors.surfaceHighlight,
+                        backgroundColor: colors.surfaceHighlight,
                         backgroundImage: _auth.currentAvatarUrl != null
                             ? NetworkImage(_auth.currentAvatarUrl!)
                             : null,
                         child: _auth.currentAvatarUrl == null
-                            ? const Icon(Icons.person_rounded, size: 18, color: SDChatColors.primary)
+                            ? Icon(Icons.person_rounded, size: 18, color: colors.accent)
                             : null,
                       ),
                       const SizedBox(width: 10),
@@ -768,8 +777,8 @@ class _ConversationsDrawerState extends State<ConversationsDrawer> {
                           children: [
                             Text(
                               _auth.currentUserName ?? 'Utilisateur SD',
-                              style: const TextStyle(
-                                color: SDChatColors.textPrimary,
+                              style: TextStyle(
+                                color: colors.textPrimary,
                                 fontSize: 13,
                                 fontWeight: FontWeight.w500,
                               ),
@@ -778,8 +787,8 @@ class _ConversationsDrawerState extends State<ConversationsDrawer> {
                             ),
                             Text(
                               _auth.currentUserEmail ?? '',
-                              style: const TextStyle(
-                                color: SDChatColors.textMuted,
+                              style: TextStyle(
+                                color: colors.textMuted,
                                 fontSize: 11,
                               ),
                               maxLines: 1,
@@ -788,44 +797,55 @@ class _ConversationsDrawerState extends State<ConversationsDrawer> {
                           ],
                         ),
                       ),
-                      IconButton(
-                        icon: const Icon(Icons.logout_rounded, size: 18),
-                        color: SDChatColors.textMuted,
-                        tooltip: 'Déconnexion',
-                        onPressed: () {
-                          HapticFeedback.lightImpact();
-                          _auth.signOut();
-                        },
+                      Semantics(
+                        button: true,
+                        label: 'Déconnexion',
+                        child: IconButton(
+                          icon: const Icon(Icons.logout_rounded, size: 18),
+                          color: colors.textMuted,
+                          tooltip: 'Déconnexion',
+                          onPressed: () {
+                            HapticFeedback.lightImpact();
+                            _auth.signOut();
+                          },
+                        ),
                       ),
                     ],
                   ),
                 ),
               ),
             ),
-            const Padding(
-              padding: EdgeInsets.only(bottom: 8, top: 2),
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8, top: 2, left: 12, right: 12),
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  SDChatLogo(size: 13),
-                  SizedBox(width: 6),
-                  Text(
-                    'SD — Build the Future with AI • Sekou Diaby',
-                    style: TextStyle(
-                      color: SDChatColors.textDisabled,
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w500,
-                      letterSpacing: 0.2,
+                  const SDChatLogo(size: 13),
+                  const SizedBox(width: 6),
+                  Flexible(
+                    child: Text(
+                      'SD — Build the Future with AI • Sekou Diaby',
+                      style: TextStyle(
+                        color: colors.textMuted,
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w500,
+                        letterSpacing: 0.2,
+                      ),
+                      textAlign: TextAlign.center,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
-                    textAlign: TextAlign.center,
                   ),
                 ],
               ),
             ),
           ],
         ),
-      ),
-    );
+      );
+
+    return widget.isEmbedded
+        ? Material(color: colors.surface, child: drawerContent)
+        : Drawer(backgroundColor: colors.canvas, child: drawerContent);
   }
 
   Widget _buildFilterChip({
@@ -833,24 +853,25 @@ class _ConversationsDrawerState extends State<ConversationsDrawer> {
     required bool isSelected,
     required VoidCallback onTap,
   }) {
+    final colors = context.sdColors;
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(8),
+      borderRadius: BorderRadius.circular(SDRadius.sm),
       child: Container(
         padding: const EdgeInsets.symmetric(vertical: 6),
         alignment: Alignment.center,
         decoration: BoxDecoration(
-          color: isSelected ? SDChatColors.surfaceHighlight : Colors.transparent,
-          borderRadius: BorderRadius.circular(8),
+          color: isSelected ? colors.surfaceHighlight : Colors.transparent,
+          borderRadius: BorderRadius.circular(SDRadius.sm),
           border: Border.all(
-            color: isSelected ? SDChatColors.primary.withValues(alpha: 0.5) : SDChatColors.borderSubtle,
+            color: isSelected ? colors.accent.withValues(alpha: 0.5) : colors.border,
             width: 0.8,
           ),
         ),
         child: Text(
           label,
           style: TextStyle(
-            color: isSelected ? SDChatColors.primary : SDChatColors.textMuted,
+            color: isSelected ? colors.accent : colors.textMuted,
             fontSize: 12,
             fontWeight: isSelected ? FontWeight.w600 : FontWeight.w400,
           ),

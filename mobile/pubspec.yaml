@@ -40,7 +40,7 @@ dependencies:
   markdown: ^7.3.0
   speech_to_text: ^7.5.0
   image_picker: ^1.2.3
-  file_picker: ^13.1.0
+  file_picker: ^10.3.3
   url_launcher: ^6.3.1
   shared_preferences: ^2.5.5
   flutter_secure_storage: ^9.2.4
@@ -54,9 +54,6 @@ dependencies:
 dev_dependencies:
   flutter_test:
     sdk: flutter
-
-dependency_overrides:
-  win32: ^6.4.0
 
   # The "flutter_lints" package below contains a set of recommended lints to
   # encourage good coding practices. The lint set provided by the package is

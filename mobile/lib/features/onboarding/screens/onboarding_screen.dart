@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import '../../../core/theme/sd_chat_colors.dart';
 import '../../../core/services/onboarding_service.dart';
+import '../../../core/theme/sd_chat_palette_extension.dart';
+import '../../../core/theme/sd_chat_tokens.dart';
+import '../../../shared/widgets/sd_button.dart';
 import '../widgets/onboarding_illustration.dart';
-import '../widgets/onboarding_progress_indicator.dart';
 import '../widgets/onboarding_particles_painter.dart';
+import '../widgets/onboarding_progress_indicator.dart';
 
 class OnboardingItem {
   final String title;
@@ -69,6 +71,18 @@ class _OnboardingScreenState extends State<OnboardingScreen>
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (context.sdReduceMotion) {
+      if (_ambientController.isAnimating) {
+        _ambientController.stop();
+      }
+    } else if (!_ambientController.isAnimating) {
+      _ambientController.repeat();
+    }
+  }
+
+  @override
   void dispose() {
     _ambientController.dispose();
     _pageController.dispose();
@@ -89,10 +103,14 @@ class _OnboardingScreenState extends State<OnboardingScreen>
     HapticFeedback.lightImpact();
 
     if (_currentPage < _pages.length - 1) {
-      _pageController.nextPage(
-        duration: const Duration(milliseconds: 360),
-        curve: Curves.easeOutCubic,
-      );
+      if (context.sdReduceMotion) {
+        _pageController.jumpToPage(_currentPage + 1);
+      } else {
+        _pageController.nextPage(
+          duration: SDMotion.slow,
+          curve: SDMotion.curve,
+        );
+      }
     } else {
       _handleComplete();
     }
@@ -100,221 +118,215 @@ class _OnboardingScreenState extends State<OnboardingScreen>
 
   @override
   Widget build(BuildContext context) {
+    final colors = context.sdColors;
+    final reduceMotion = context.sdReduceMotion;
     final bool isLastPage = _currentPage == _pages.length - 1;
 
     return Scaffold(
-      backgroundColor: SDChatColors.background,
+      backgroundColor: colors.background,
       body: Stack(
         children: [
-          // 1. Fond particules et halo ambiant animé
+          // 1. Fond particules et halo ambiant
           Positioned.fill(
-            child: AnimatedBuilder(
-              animation: _ambientController,
-              builder: (context, _) {
-                return CustomPaint(
-                  painter: OnboardingParticlesPainter(
-                    animationValue: _ambientController.value,
-                  ),
-                );
-              },
+            child: RepaintBoundary(
+              child: AnimatedBuilder(
+                animation: _ambientController,
+                builder: (context, _) {
+                  return CustomPaint(
+                    painter: OnboardingParticlesPainter(
+                      animationValue: reduceMotion ? 0.0 : _ambientController.value,
+                      accentColor: colors.accent,
+                      secondaryColor: colors.textSecondary,
+                    ),
+                  );
+                },
+              ),
             ),
           ),
 
-          // 2. Contenu principal
+          // 2. Contenu principal centré et responsive
           SafeArea(
-            child: Column(
-              children: [
-                // Barre supérieure avec bouton « Passer »
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      // Badge souverain discret SD
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: SDChatColors.surfaceElevated,
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(
-                            color: SDChatColors.borderSubtle,
-                            width: 0.8,
-                          ),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Container(
-                              width: 6,
-                              height: 6,
-                              decoration: const BoxDecoration(
-                                color: SDChatColors.primary,
-                                shape: BoxShape.circle,
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 560),
+                child: Column(
+                  children: [
+                    // Barre supérieure avec badge souverain + bouton « Passer »
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: SDSpacing.lg,
+                        vertical: SDSpacing.sm,
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: SDSpacing.md - 2,
+                              vertical: SDSpacing.xs,
+                            ),
+                            decoration: BoxDecoration(
+                              color: colors.surfaceSecondary,
+                              borderRadius: BorderRadius.circular(SDRadius.md),
+                              border: Border.all(
+                                color: colors.border,
+                                width: 0.8,
                               ),
                             ),
-                            const SizedBox(width: 6),
-                            const Text(
-                              'SD CHAT AI',
-                              style: TextStyle(
-                                color: SDChatColors.textSecondary,
-                                fontSize: 11,
-                                fontWeight: FontWeight.w700,
-                                letterSpacing: 0.5,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-
-                      // Bouton Passer
-                      TextButton(
-                        onPressed: _handleComplete,
-                        style: TextButton.styleFrom(
-                          foregroundColor: SDChatColors.secondaryDim,
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                        ),
-                        child: const Text(
-                          'Passer',
-                          style: TextStyle(
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w600,
-                            letterSpacing: 0.2,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-
-                // Carousel PageView des 4 écrans
-                Expanded(
-                  child: PageView.builder(
-                    controller: _pageController,
-                    onPageChanged: (index) {
-                      setState(() {
-                        _currentPage = index;
-                      });
-                    },
-                    itemCount: _pages.length,
-                    itemBuilder: (context, index) {
-                      final item = _pages[index];
-
-                      return AnimatedBuilder(
-                        animation: _ambientController,
-                        builder: (context, _) {
-                          return Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 28),
-                            child: Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
                               children: [
-                                const Spacer(flex: 1),
-
-                                // Illustration animée
-                                OnboardingIllustration(
-                                  pageIndex: index,
-                                  animationValue: _ambientController.value,
+                                Container(
+                                  width: 6,
+                                  height: 6,
+                                  decoration: BoxDecoration(
+                                    color: colors.accent,
+                                    shape: BoxShape.circle,
+                                  ),
                                 ),
-
-                                const Spacer(flex: 1),
-
-                                // Titre de l'écran
+                                const SizedBox(width: SDSpacing.sm - 2),
                                 Text(
-                                  item.title,
-                                  style: const TextStyle(
-                                    color: SDChatColors.textPrimary,
-                                    fontSize: 24,
-                                    fontWeight: FontWeight.w800,
-                                    letterSpacing: -0.4,
-                                    height: 1.25,
-                                  ),
-                                  textAlign: TextAlign.center,
-                                ),
-
-                                const SizedBox(height: 14),
-
-                                // Phrase explicative
-                                Padding(
-                                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                                  child: Text(
-                                    item.description,
-                                    style: const TextStyle(
-                                      color: SDChatColors.textSecondary,
-                                      fontSize: 14.5,
-                                      fontWeight: FontWeight.w400,
-                                      height: 1.45,
-                                      letterSpacing: 0.1,
-                                    ),
-                                    textAlign: TextAlign.center,
+                                  'SD CHAT AI',
+                                  style: TextStyle(
+                                    color: colors.textSecondary,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                    letterSpacing: 0.5,
                                   ),
                                 ),
-
-                                const Spacer(flex: 2),
                               ],
                             ),
-                          );
-                        },
-                      );
-                    },
-                  ),
-                ),
-
-                // Section Navigation inférieure : Indicateurs + Bouton Action
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(28, 0, 28, 24),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      // Indicateur discret de progression
-                      OnboardingProgressIndicator(
-                        count: _pages.length,
-                        currentIndex: _currentPage,
-                      ),
-
-                      const SizedBox(height: 24),
-
-                      // Bouton Suivant / Commencer avec SD CHAT AI
-                      SizedBox(
-                        width: double.infinity,
-                        height: 52,
-                        child: ElevatedButton(
-                          onPressed: _handleNext,
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: SDChatColors.primary,
-                            foregroundColor: SDChatColors.background,
-                            elevation: 0,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(14),
-                            ),
-                            shadowColor: SDChatColors.primary.withValues(alpha: 0.4),
                           ),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Text(
-                                isLastPage
-                                    ? 'Commencer avec SD CHAT AI'
-                                    : 'Suivant',
-                                style: const TextStyle(
-                                  fontSize: 15,
-                                  fontWeight: FontWeight.w700,
+                          Semantics(
+                            button: true,
+                            label: 'Passer l\'introduction',
+                            child: TextButton(
+                              onPressed: _handleComplete,
+                              style: TextButton.styleFrom(
+                                foregroundColor: colors.textSecondary,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: SDSpacing.md,
+                                  vertical: SDSpacing.xs + 2,
+                                ),
+                                minimumSize: const Size(48, 44),
+                              ),
+                              child: const Text(
+                                'Passer',
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w600,
                                   letterSpacing: 0.2,
                                 ),
                               ),
-                              const SizedBox(width: 8),
-                              Icon(
-                                isLastPage
-                                    ? Icons.arrow_forward_rounded
-                                    : Icons.chevron_right_rounded,
-                                size: 20,
-                              ),
-                            ],
+                            ),
                           ),
-                        ),
+                        ],
                       ),
-                    ],
-                  ),
+                    ),
+
+                    // Carousel PageView des 4 écrans
+                    Expanded(
+                      child: PageView.builder(
+                        controller: _pageController,
+                        onPageChanged: (index) {
+                          setState(() {
+                            _currentPage = index;
+                          });
+                        },
+                        itemCount: _pages.length,
+                        itemBuilder: (context, index) {
+                          final item = _pages[index];
+
+                          return AnimatedBuilder(
+                            animation: _ambientController,
+                            builder: (context, _) {
+                              return Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: SDSpacing.xl + 4),
+                                child: Column(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    const Spacer(flex: 1),
+                                    Flexible(
+                                      flex: 6,
+                                      child: FittedBox(
+                                        fit: BoxFit.scaleDown,
+                                        child: OnboardingIllustration(
+                                          pageIndex: index,
+                                          animationValue:
+                                              reduceMotion ? 0.0 : _ambientController.value,
+                                        ),
+                                      ),
+                                    ),
+                                    const Spacer(flex: 1),
+                                    Text(
+                                      item.title,
+                                      style: TextStyle(
+                                        color: colors.textPrimary,
+                                        fontSize: 24,
+                                        fontWeight: FontWeight.w800,
+                                        letterSpacing: -0.4,
+                                        height: 1.25,
+                                      ),
+                                      textAlign: TextAlign.center,
+                                    ),
+                                    const SizedBox(height: SDSpacing.md + 2),
+                                    Padding(
+                                      padding: const EdgeInsets.symmetric(horizontal: SDSpacing.sm),
+                                      child: Text(
+                                        item.description,
+                                        style: TextStyle(
+                                          color: colors.textSecondary,
+                                          fontSize: 14.5,
+                                          fontWeight: FontWeight.w400,
+                                          height: 1.45,
+                                          letterSpacing: 0.1,
+                                        ),
+                                        textAlign: TextAlign.center,
+                                      ),
+                                    ),
+                                    const Spacer(flex: 2),
+                                  ],
+                                ),
+                              );
+                            },
+                          );
+                        },
+                      ),
+                    ),
+
+                    // Section Navigation inférieure : Indicateurs + Bouton SDButton
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(
+                        SDSpacing.xl + 4,
+                        0,
+                        SDSpacing.xl + 4,
+                        SDSpacing.xl,
+                      ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          OnboardingProgressIndicator(
+                            count: _pages.length,
+                            currentIndex: _currentPage,
+                          ),
+                          const SizedBox(height: SDSpacing.xl),
+                          SDButton(
+                            label: isLastPage
+                                ? 'Commencer avec SD CHAT AI'
+                                : 'Suivant',
+                            icon: isLastPage
+                                ? Icons.arrow_forward_rounded
+                                : Icons.chevron_right_rounded,
+                            size: SDButtonSize.lg,
+                            fullWidth: true,
+                            onPressed: _handleNext,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
-              ],
+              ),
             ),
           ),
         ],

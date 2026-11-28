@@ -7,9 +7,15 @@ import 'package:sd_chat_ai/features/onboarding/screens/onboarding_screen.dart';
 import 'package:sd_chat_ai/features/auth/screens/login_screen.dart';
 
 import 'package:sd_chat_ai/core/services/sync_service.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  setUpAll(() {
+    sqfliteFfiInit();
+    databaseFactory = databaseFactoryFfi;
+  });
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({});

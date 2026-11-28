@@ -5,10 +5,13 @@ import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:file_picker/file_picker.dart';
 
-import '../../../core/theme/sd_chat_colors.dart';
+import '../../../core/theme/sd_chat_palette_extension.dart';
+import '../../../core/theme/sd_chat_tokens.dart';
 import '../../../core/services/voice_service.dart';
 import '../../../core/services/chat_api_service.dart';
 import '../../../shared/models/chat_attachment.dart';
+import '../../../shared/widgets/sd_card.dart';
+import '../../../shared/widgets/sd_sheet_header.dart';
 
 class ChatInputBar extends StatefulWidget {
   final void Function(String text, List<ChatAttachment> attachments) onSend;
@@ -93,22 +96,23 @@ class _ChatInputBarState extends State<ChatInputBar> with SingleTickerProviderSt
   }
 
   void _showFeedbackSnackbar(String message, {bool isError = false}) {
+    final colors = context.sdColors;
     ScaffoldMessenger.of(context).hideCurrentSnackBar();
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
           message,
           style: TextStyle(
-            color: isError ? SDChatColors.error : SDChatColors.textPrimary,
+            color: isError ? colors.error : colors.textPrimary,
             fontSize: 13,
           ),
         ),
-        backgroundColor: SDChatColors.surface,
+        backgroundColor: colors.surface,
         behavior: SnackBarBehavior.floating,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(10),
+          borderRadius: BorderRadius.circular(SDRadius.md - 2),
           side: BorderSide(
-            color: isError ? SDChatColors.error.withValues(alpha: 0.5) : SDChatColors.borderMedium,
+            color: isError ? colors.error.withValues(alpha: 0.5) : colors.borderMedium,
             width: 0.8,
           ),
         ),
@@ -156,51 +160,31 @@ class _ChatInputBarState extends State<ChatInputBar> with SingleTickerProviderSt
   void _showAttachmentOptions() {
     if (widget.isStreaming) return;
     HapticFeedback.lightImpact();
+    final colors = context.sdColors;
 
     showModalBottomSheet(
       context: context,
-      backgroundColor: SDChatColors.surface,
+      backgroundColor: colors.surface,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(SDRadius.xl)),
       ),
       builder: (ctx) {
         return SafeArea(
           child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 18, horizontal: 20),
+            padding: const EdgeInsets.fromLTRB(SDSpacing.lg, 0, SDSpacing.lg, SDSpacing.lg),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Center(
-                  child: Container(
-                    width: 40,
-                    height: 4,
-                    margin: const EdgeInsets.only(bottom: 18),
-                    decoration: BoxDecoration(
-                      color: SDChatColors.borderMedium,
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
+                SDSheetHeader(
+                  title: 'Ajouter une pièce jointe',
+                  subtitle: 'Images, captures ou documents (max 10 Mo)',
+                  icon: Icons.attach_file_rounded,
+                  onClose: () => Navigator.pop(ctx),
                 ),
-                const Text(
-                  'Ajouter une pièce jointe',
-                  style: TextStyle(
-                    color: SDChatColors.textPrimary,
-                    fontSize: 17,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: -0.3,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                const Text(
-                  'Images, captures ou documents (max 10 Mo)',
-                  style: TextStyle(
-                    color: SDChatColors.textMuted,
-                    fontSize: 12.5,
-                  ),
-                ),
-                const SizedBox(height: 18),
+                const SizedBox(height: SDSpacing.md),
                 _buildAttachmentOptionTile(
+                  ctx,
                   icon: Icons.photo_library_rounded,
                   title: 'Galerie Photos',
                   subtitle: 'JPEG, PNG, WebP',
@@ -209,8 +193,9 @@ class _ChatInputBarState extends State<ChatInputBar> with SingleTickerProviderSt
                     _pickImage(ImageSource.gallery);
                   },
                 ),
-                const SizedBox(height: 10),
+                const SizedBox(height: SDSpacing.sm + 2),
                 _buildAttachmentOptionTile(
+                  ctx,
                   icon: Icons.camera_alt_rounded,
                   title: 'Prendre une Photo',
                   subtitle: 'Capture instantanée par l\'appareil',
@@ -219,8 +204,9 @@ class _ChatInputBarState extends State<ChatInputBar> with SingleTickerProviderSt
                     _pickImage(ImageSource.camera);
                   },
                 ),
-                const SizedBox(height: 10),
+                const SizedBox(height: SDSpacing.sm + 2),
                 _buildAttachmentOptionTile(
+                  ctx,
                   icon: Icons.description_rounded,
                   title: 'Document texte ou code',
                   subtitle: '.txt, .md, .csv, .json, .dart, .py',
@@ -229,7 +215,6 @@ class _ChatInputBarState extends State<ChatInputBar> with SingleTickerProviderSt
                     _pickTextFile();
                   },
                 ),
-                const SizedBox(height: 8),
               ],
             ),
           ),
@@ -238,66 +223,64 @@ class _ChatInputBarState extends State<ChatInputBar> with SingleTickerProviderSt
     );
   }
 
-  Widget _buildAttachmentOptionTile({
+  Widget _buildAttachmentOptionTile(
+    BuildContext context, {
     required IconData icon,
     required String title,
     required String subtitle,
     required VoidCallback onTap,
   }) {
-    return InkWell(
+    final colors = context.sdColors;
+
+    return SDCard(
+      variant: SDCardVariant.elevated,
+      padding: const EdgeInsets.symmetric(horizontal: SDSpacing.lg, vertical: SDSpacing.md),
+      borderRadius: SDRadius.md + 2,
+      semanticLabel: '$title — $subtitle',
       onTap: () {
         HapticFeedback.selectionClick();
         onTap();
       },
-      borderRadius: BorderRadius.circular(14),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        decoration: BoxDecoration(
-          color: SDChatColors.surfaceElevated,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: SDChatColors.borderSubtle, width: 0.8),
-        ),
-        child: Row(
-          children: [
-            Container(
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: SDChatColors.surfaceHighlight,
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Icon(icon, color: SDChatColors.primary, size: 22),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: colors.surfaceHighlight,
+              borderRadius: BorderRadius.circular(SDRadius.md - 2),
             ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: const TextStyle(
-                      color: SDChatColors.textPrimary,
-                      fontSize: 14.5,
-                      fontWeight: FontWeight.w600,
-                    ),
+            child: Icon(icon, color: colors.accent, size: 22),
+          ),
+          const SizedBox(width: SDSpacing.md + 2),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: TextStyle(
+                    color: colors.textPrimary,
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w600,
                   ),
-                  const SizedBox(height: 2),
-                  Text(
-                    subtitle,
-                    style: const TextStyle(
-                      color: SDChatColors.textMuted,
-                      fontSize: 12,
-                    ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  subtitle,
+                  style: TextStyle(
+                    color: colors.textMuted,
+                    fontSize: 12,
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
-            const Icon(
-              Icons.arrow_forward_ios_rounded,
-              size: 13,
-              color: SDChatColors.textMuted,
-            ),
-          ],
-        ),
+          ),
+          Icon(
+            Icons.arrow_forward_ios_rounded,
+            size: 13,
+            color: colors.textMuted,
+          ),
+        ],
       ),
     );
   }
@@ -353,33 +336,36 @@ class _ChatInputBarState extends State<ChatInputBar> with SingleTickerProviderSt
   /// Sélection de fichier texte via file_picker
   Future<void> _pickTextFile() async {
     try {
-      final result = await FilePicker.pickFiles(
+      final result = await FilePicker.platform.pickFiles(
         type: FileType.custom,
         allowedExtensions: ['txt', 'md', 'csv', 'log'],
+        withData: kIsWeb,
       );
 
-      if (result.isEmpty) return;
-      final pickedFile = result.first;
+      if (result == null || result.files.isEmpty) return;
+      final pickedFile = result.files.first;
 
       String path = '';
       Uint8List? fileBytes;
       int size;
 
       if (kIsWeb) {
-        fileBytes = await pickedFile.readAsBytes();
-        if (fileBytes.isEmpty) {
+        fileBytes = pickedFile.bytes;
+        if (fileBytes == null || fileBytes.isEmpty) {
           _showFeedbackSnackbar(
             'Impossible de lire le contenu du fichier sélectionné.',
             isError: true,
           );
           return;
         }
-        size = pickedFile.lengthSync() ?? fileBytes.length;
+        size = pickedFile.size;
       } else {
         final localPath = pickedFile.path;
         if (localPath == null) return;
         path = localPath;
-        size = pickedFile.lengthSync() ?? (await File(localPath).length());
+        size = pickedFile.size > 0
+            ? pickedFile.size
+            : await File(localPath).length();
       }
 
       if (size > _maxFileSizeBytes) {
@@ -531,16 +517,18 @@ class _ChatInputBarState extends State<ChatInputBar> with SingleTickerProviderSt
 
   @override
   Widget build(BuildContext context) {
+    final colors = context.sdColors;
+    final reduceMotion = context.sdReduceMotion;
     final isListening = _voice.isListening;
     final bool hasPendingAttachments = _pendingAttachments.isNotEmpty;
     final bool canSend = (_hasText || hasPendingAttachments) &&
         !_pendingAttachments.any((a) => a.isUploading);
 
     return Container(
-      decoration: const BoxDecoration(
-        color: SDChatColors.background,
+      decoration: BoxDecoration(
+        color: colors.background,
         border: Border(
-          top: BorderSide(color: SDChatColors.borderSubtle, width: 0.8),
+          top: BorderSide(color: colors.border, width: 0.8),
         ),
       ),
       child: Column(
@@ -549,35 +537,35 @@ class _ChatInputBarState extends State<ChatInputBar> with SingleTickerProviderSt
           // Bannière animée lorsque la dictée vocale est active
           if (isListening)
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              margin: const EdgeInsets.fromLTRB(14, 8, 14, 0),
+              padding: const EdgeInsets.symmetric(horizontal: SDSpacing.lg, vertical: SDSpacing.sm),
+              margin: const EdgeInsets.fromLTRB(SDSpacing.md + 2, SDSpacing.sm, SDSpacing.md + 2, 0),
               decoration: BoxDecoration(
-                color: SDChatColors.surfaceHighlight,
-                borderRadius: BorderRadius.circular(12),
+                color: colors.surfaceHighlight,
+                borderRadius: BorderRadius.circular(SDRadius.md),
                 border: Border.all(
-                  color: SDChatColors.primary.withValues(alpha: 0.6),
+                  color: colors.accent.withValues(alpha: 0.6),
                   width: 1,
                 ),
               ),
               child: Row(
                 children: [
                   ScaleTransition(
-                    scale: _pulseAnimation,
+                    scale: reduceMotion ? const AlwaysStoppedAnimation(1.0) : _pulseAnimation,
                     child: Container(
                       width: 10,
                       height: 10,
-                      decoration: const BoxDecoration(
-                        color: SDChatColors.primary,
+                      decoration: BoxDecoration(
+                        color: colors.accent,
                         shape: BoxShape.circle,
                       ),
                     ),
                   ),
-                  const SizedBox(width: 10),
-                  const Expanded(
+                  const SizedBox(width: SDSpacing.md - 2),
+                  Expanded(
                     child: Text(
                       'Écoute vocale active... Parlez à SD CHAT AI',
                       style: TextStyle(
-                        color: SDChatColors.primary,
+                        color: colors.accent,
                         fontSize: 12.5,
                         fontWeight: FontWeight.w600,
                       ),
@@ -585,17 +573,21 @@ class _ChatInputBarState extends State<ChatInputBar> with SingleTickerProviderSt
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
-                  InkWell(
-                    onTap: () => _voice.stopListening(),
-                    borderRadius: BorderRadius.circular(6),
-                    child: const Padding(
-                      padding: EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                      child: Text(
-                        'Arrêter',
-                        style: TextStyle(
-                          color: SDChatColors.textSecondary,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w500,
+                  Semantics(
+                    button: true,
+                    label: 'Arrêter la dictée vocale',
+                    child: InkWell(
+                      onTap: () => _voice.stopListening(),
+                      borderRadius: BorderRadius.circular(SDRadius.xs),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        child: Text(
+                          'Arrêter',
+                          style: TextStyle(
+                            color: colors.textSecondary,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w500,
+                          ),
                         ),
                       ),
                     ),
@@ -608,11 +600,11 @@ class _ChatInputBarState extends State<ChatInputBar> with SingleTickerProviderSt
           if (hasPendingAttachments)
             Container(
               height: 72,
-              margin: const EdgeInsets.fromLTRB(14, 8, 14, 2),
+              margin: const EdgeInsets.fromLTRB(SDSpacing.md + 2, SDSpacing.sm, SDSpacing.md + 2, 2),
               child: ListView.separated(
                 scrollDirection: Axis.horizontal,
                 itemCount: _pendingAttachments.length,
-                separatorBuilder: (context, index) => const SizedBox(width: 8),
+                separatorBuilder: (context, index) => const SizedBox(width: SDSpacing.sm),
                 itemBuilder: (context, index) {
                   final att = _pendingAttachments[index];
                   return _buildAttachmentPreviewChip(att);
@@ -623,22 +615,22 @@ class _ChatInputBarState extends State<ChatInputBar> with SingleTickerProviderSt
           // Barre d'entrée principale
           Padding(
             padding: EdgeInsets.only(
-              left: 14,
-              right: 14,
-              top: isListening ? 6 : 8,
-              bottom: MediaQuery.of(context).padding.bottom + 10,
+              left: SDSpacing.md + 2,
+              right: SDSpacing.md + 2,
+              top: isListening ? 6 : SDSpacing.sm,
+              bottom: MediaQuery.of(context).padding.bottom + SDSpacing.md - 2,
             ),
             child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              padding: const EdgeInsets.symmetric(horizontal: SDSpacing.sm, vertical: SDSpacing.xs),
               decoration: BoxDecoration(
-                color: SDChatColors.surfaceElevated,
+                color: colors.surfaceSecondary,
                 borderRadius: BorderRadius.circular(26),
                 border: Border.all(
                   color: isListening
-                      ? SDChatColors.primary
+                      ? colors.accent
                       : canSend
-                          ? SDChatColors.primary.withValues(alpha: 0.5)
-                          : SDChatColors.borderMedium,
+                          ? colors.accent.withValues(alpha: 0.5)
+                          : colors.borderMedium,
                   width: isListening ? 1.2 : 0.8,
                 ),
               ),
@@ -646,143 +638,152 @@ class _ChatInputBarState extends State<ChatInputBar> with SingleTickerProviderSt
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
                   // Bouton pièce jointe 📎
-                  IconButton(
-                    icon: const Icon(Icons.attach_file_rounded, size: 20),
-                    color: hasPendingAttachments ? SDChatColors.primary : SDChatColors.textSecondary,
-                    tooltip: 'Joindre une image ou un fichier texte',
-                    onPressed: _showAttachmentOptions,
+                  Semantics(
+                    button: true,
+                    label: 'Joindre une image ou un fichier texte',
+                    child: IconButton(
+                      icon: const Icon(Icons.attach_file_rounded, size: 20),
+                      color: hasPendingAttachments ? colors.accent : colors.textSecondary,
+                      tooltip: 'Joindre une image ou un fichier texte',
+                      onPressed: widget.isStreaming ? null : _showAttachmentOptions,
+                    ),
                   ),
 
                   // Champ de saisie extensible
                   Expanded(
                     child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 8.0),
-                      child: TextField(
-                        controller: _controller,
-                        maxLines: 5,
-                        minLines: 1,
-                        textCapitalization: TextCapitalization.sentences,
-                        style: const TextStyle(
-                          color: SDChatColors.textPrimary,
-                          fontSize: 15,
-                        ),
-                        decoration: InputDecoration(
-                          hintText: isListening
-                              ? 'Dictée en cours...'
-                              : hasPendingAttachments
-                                  ? 'Ajoutez un commentaire (optionnel)...'
-                                  : 'Posez votre question à SD CHAT AI...',
-                          hintStyle: TextStyle(
-                            color: isListening ? SDChatColors.primary : SDChatColors.textMuted,
-                            fontSize: 14.5,
+                      padding: const EdgeInsets.symmetric(vertical: SDSpacing.sm),
+                      child: Semantics(
+                        textField: true,
+                        label: 'Message à envoyer à SD CHAT AI',
+                        child: TextField(
+                          controller: _controller,
+                          maxLines: 5,
+                          minLines: 1,
+                          textCapitalization: TextCapitalization.sentences,
+                          style: TextStyle(
+                            color: colors.textPrimary,
+                            fontSize: 15,
                           ),
-                          isDense: true,
-                          contentPadding: EdgeInsets.zero,
-                          border: InputBorder.none,
+                          cursorColor: colors.accent,
+                          decoration: InputDecoration(
+                            hintText: isListening
+                                ? 'Dictée en cours...'
+                                : hasPendingAttachments
+                                    ? 'Ajoutez un commentaire (optionnel)...'
+                                    : 'Posez votre question à SD CHAT AI...',
+                            hintStyle: TextStyle(
+                              color: isListening ? colors.accent : colors.textMuted,
+                              fontSize: 14.5,
+                            ),
+                            isDense: true,
+                            contentPadding: EdgeInsets.zero,
+                            border: InputBorder.none,
+                          ),
+                          onSubmitted: (_) => _handleSend(),
                         ),
-                        onSubmitted: (_) => _handleSend(),
                       ),
                     ),
                   ),
 
                   // Bouton dictée vocale 🎙️
-                  AnimatedContainer(
-                    duration: const Duration(milliseconds: 200),
-                    margin: const EdgeInsets.only(bottom: 2),
-                    child: IconButton(
-                      icon: isListening
-                          ? ScaleTransition(
-                              scale: _pulseAnimation,
-                              child: Container(
-                                padding: const EdgeInsets.all(6),
-                                decoration: const BoxDecoration(
-                                  color: SDChatColors.primary,
-                                  shape: BoxShape.circle,
+                  Semantics(
+                    button: true,
+                    label: isListening ? 'Arrêter la dictée' : 'Activer la dictée vocale',
+                    child: AnimatedContainer(
+                      duration: reduceMotion ? Duration.zero : SDMotion.normal,
+                      margin: const EdgeInsets.only(bottom: 2),
+                      child: IconButton(
+                        icon: isListening
+                            ? ScaleTransition(
+                                scale: reduceMotion ? const AlwaysStoppedAnimation(1.0) : _pulseAnimation,
+                                child: Container(
+                                  padding: const EdgeInsets.all(6),
+                                  decoration: BoxDecoration(
+                                    color: colors.accent,
+                                    shape: BoxShape.circle,
+                                  ),
+                                  child: Icon(
+                                    Icons.mic_rounded,
+                                    size: 18,
+                                    color: colors.onAccent,
+                                  ),
                                 ),
-                                child: const Icon(
-                                  Icons.mic_rounded,
-                                  size: 18,
-                                  color: SDChatColors.background,
-                                ),
+                              )
+                            : Icon(
+                                Icons.mic_none_rounded,
+                                size: 22,
+                                color: colors.textSecondary,
                               ),
-                            )
-                          : const Icon(
-                              Icons.mic_none_rounded,
-                              size: 22,
-                              color: SDChatColors.textSecondary,
-                            ),
-                      tooltip: isListening ? 'Arrêter la dictée' : 'Activer la dictée vocale',
-                      onPressed: () {
-                        HapticFeedback.selectionClick();
-                        _toggleDictation();
-                      },
+                        tooltip: isListening ? 'Arrêter la dictée' : 'Activer la dictée vocale',
+                        onPressed: () {
+                          HapticFeedback.selectionClick();
+                          _toggleDictation();
+                        },
+                      ),
                     ),
                   ),
 
                   // Bouton d'envoi ou stop
                   AnimatedContainer(
-                    duration: const Duration(milliseconds: 200),
+                    duration: reduceMotion ? Duration.zero : SDMotion.normal,
                     margin: const EdgeInsets.only(bottom: 3),
                     child: widget.isStreaming
-                        ? IconButton(
-                            icon: Container(
-                              width: 32,
-                              height: 32,
-                              decoration: BoxDecoration(
-                                color: SDChatColors.surfaceHighlight,
-                                shape: BoxShape.circle,
-                                border: Border.all(color: SDChatColors.primary, width: 1.2),
-                              ),
-                              child: const Center(
-                                child: Icon(
-                                  Icons.stop_rounded,
-                                  size: 16,
-                                  color: SDChatColors.primary,
+                        ? Semantics(
+                            button: true,
+                            label: 'Arrêter la génération',
+                            child: IconButton(
+                              icon: Container(
+                                width: 32,
+                                height: 32,
+                                decoration: BoxDecoration(
+                                  color: colors.surfaceHighlight,
+                                  shape: BoxShape.circle,
+                                  border: Border.all(color: colors.accent, width: 1.2),
+                                ),
+                                child: Center(
+                                  child: Icon(
+                                    Icons.stop_rounded,
+                                    size: 16,
+                                    color: colors.accent,
+                                  ),
                                 ),
                               ),
+                              tooltip: 'Arrêter la génération',
+                              onPressed: () {
+                                HapticFeedback.lightImpact();
+                                widget.onStop?.call();
+                              },
                             ),
-                            tooltip: 'Arrêter la génération',
-                            onPressed: () {
-                              HapticFeedback.lightImpact();
-                              widget.onStop?.call();
-                            },
                           )
-                        : IconButton(
-                            icon: Container(
-                              width: 34,
-                              height: 34,
-                              decoration: BoxDecoration(
-                                color: canSend
-                                    ? SDChatColors.primary
-                                    : SDChatColors.surfaceHighlight,
-                                shape: BoxShape.circle,
-                                boxShadow: canSend
-                                    ? [
-                                        BoxShadow(
-                                          color: SDChatColors.primary.withValues(alpha: 0.35),
-                                          blurRadius: 10,
-                                          spreadRadius: 1,
-                                        ),
-                                      ]
-                                    : null,
-                              ),
-                              child: Center(
-                                child: Icon(
-                                  Icons.arrow_upward_rounded,
-                                  size: 19,
-                                  color: canSend
-                                      ? SDChatColors.background
-                                      : SDChatColors.textDisabled,
+                        : Semantics(
+                            button: true,
+                            enabled: canSend,
+                            label: 'Envoyer le message',
+                            child: IconButton(
+                              icon: Container(
+                                width: 34,
+                                height: 34,
+                                decoration: BoxDecoration(
+                                  color: canSend ? colors.accent : colors.surfaceHighlight,
+                                  shape: BoxShape.circle,
+                                ),
+                                child: Center(
+                                  child: Icon(
+                                    Icons.arrow_upward_rounded,
+                                    size: 19,
+                                    color: canSend ? colors.onAccent : colors.textMuted,
+                                  ),
                                 ),
                               ),
+                              tooltip: 'Envoyer',
+                              onPressed: canSend
+                                  ? () {
+                                      HapticFeedback.lightImpact();
+                                      _handleSend();
+                                    }
+                                  : null,
                             ),
-                            tooltip: 'Envoyer',
-                            onPressed: canSend
-                                ? () {
-                                    HapticFeedback.lightImpact();
-                                    _handleSend();
-                                  }
-                                : null,
                           ),
                   ),
                 ],
@@ -796,28 +797,27 @@ class _ChatInputBarState extends State<ChatInputBar> with SingleTickerProviderSt
 
   /// Miniature pour chaque pièce jointe en attente avec jauge d'upload et bouton ✕
   Widget _buildAttachmentPreviewChip(ChatAttachment att) {
+    final colors = context.sdColors;
+
     return Container(
       width: 140,
       decoration: BoxDecoration(
-        color: SDChatColors.surface,
-        borderRadius: BorderRadius.circular(10),
+        color: colors.surface,
+        borderRadius: BorderRadius.circular(SDRadius.md - 2),
         border: Border.all(
-          color: att.hasError
-              ? SDChatColors.error.withValues(alpha: 0.7)
-              : SDChatColors.borderMedium,
+          color: att.hasError ? colors.error.withValues(alpha: 0.7) : colors.borderMedium,
           width: 0.8,
         ),
       ),
       child: Stack(
         children: [
           Padding(
-            padding: const EdgeInsets.all(8),
+            padding: const EdgeInsets.all(SDSpacing.sm),
             child: Row(
               children: [
-                // Vignette ou icône
                 if (att.isImage && att.localPath != null && File(att.localPath!).existsSync())
                   ClipRRect(
-                    borderRadius: BorderRadius.circular(6),
+                    borderRadius: BorderRadius.circular(SDRadius.xs),
                     child: Image.file(
                       File(att.localPath!),
                       width: 42,
@@ -830,16 +830,16 @@ class _ChatInputBarState extends State<ChatInputBar> with SingleTickerProviderSt
                     width: 42,
                     height: 42,
                     decoration: BoxDecoration(
-                      color: SDChatColors.surfaceHighlight,
-                      borderRadius: BorderRadius.circular(6),
+                      color: colors.surfaceHighlight,
+                      borderRadius: BorderRadius.circular(SDRadius.xs),
                     ),
                     child: Icon(
                       att.isImage ? Icons.image_rounded : Icons.description_rounded,
-                      color: SDChatColors.primary,
+                      color: colors.accent,
                       size: 22,
                     ),
                   ),
-                const SizedBox(width: 8),
+                const SizedBox(width: SDSpacing.sm),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -847,8 +847,8 @@ class _ChatInputBarState extends State<ChatInputBar> with SingleTickerProviderSt
                     children: [
                       Text(
                         att.fileName,
-                        style: const TextStyle(
-                          color: SDChatColors.textPrimary,
+                        style: TextStyle(
+                          color: colors.textPrimary,
                           fontSize: 11.5,
                           fontWeight: FontWeight.w600,
                         ),
@@ -863,7 +863,7 @@ class _ChatInputBarState extends State<ChatInputBar> with SingleTickerProviderSt
                                 ? 'Envoi...'
                                 : att.formattedSize,
                         style: TextStyle(
-                          color: att.hasError ? SDChatColors.error : SDChatColors.textMuted,
+                          color: att.hasError ? colors.error : colors.textMuted,
                           fontSize: 10,
                         ),
                       ),
@@ -873,46 +873,46 @@ class _ChatInputBarState extends State<ChatInputBar> with SingleTickerProviderSt
               ],
             ),
           ),
-
-          // Indicateur de chargement en overlay
           if (att.isUploading)
             Positioned.fill(
               child: Container(
                 decoration: BoxDecoration(
                   color: Colors.black.withValues(alpha: 0.45),
-                  borderRadius: BorderRadius.circular(10),
+                  borderRadius: BorderRadius.circular(SDRadius.md - 2),
                 ),
-                child: const Center(
+                child: Center(
                   child: SizedBox(
                     width: 20,
                     height: 20,
                     child: CircularProgressIndicator(
                       strokeWidth: 2,
-                      color: SDChatColors.primary,
+                      color: colors.accent,
                     ),
                   ),
                 ),
               ),
             ),
-
-          // Bouton supprimer ✕
           Positioned(
             top: 2,
             right: 2,
-            child: InkWell(
-              onTap: () => _removeAttachment(att),
-              borderRadius: BorderRadius.circular(12),
-              child: Container(
-                padding: const EdgeInsets.all(2),
-                decoration: BoxDecoration(
-                  color: SDChatColors.surfaceHighlight,
-                  shape: BoxShape.circle,
-                  border: Border.all(color: SDChatColors.borderMedium, width: 0.5),
-                ),
-                child: const Icon(
-                  Icons.close_rounded,
-                  size: 14,
-                  color: SDChatColors.textSecondary,
+            child: Semantics(
+              button: true,
+              label: 'Retirer la pièce jointe ${att.fileName}',
+              child: InkWell(
+                onTap: () => _removeAttachment(att),
+                borderRadius: BorderRadius.circular(SDRadius.md),
+                child: Container(
+                  padding: const EdgeInsets.all(2),
+                  decoration: BoxDecoration(
+                    color: colors.surfaceHighlight,
+                    shape: BoxShape.circle,
+                    border: Border.all(color: colors.borderMedium, width: 0.5),
+                  ),
+                  child: Icon(
+                    Icons.close_rounded,
+                    size: 14,
+                    color: colors.textSecondary,
+                  ),
                 ),
               ),
             ),

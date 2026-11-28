@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
-import '../../../core/theme/sd_chat_colors.dart';
+import '../../../core/theme/sd_chat_palette_extension.dart';
+import '../../../core/theme/sd_chat_tokens.dart';
 
 class OnboardingProgressIndicator extends StatelessWidget {
   final int count;
@@ -13,31 +14,37 @@ class OnboardingProgressIndicator extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: List.generate(count, (index) {
-        final bool isActive = index == currentIndex;
-        return AnimatedContainer(
-          duration: const Duration(milliseconds: 320),
-          curve: Curves.easeOutCubic,
-          margin: const EdgeInsets.symmetric(horizontal: 4),
-          height: 6,
-          width: isActive ? 28 : 7,
-          decoration: BoxDecoration(
-            color: isActive ? SDChatColors.primary : SDChatColors.borderHighlight,
-            borderRadius: BorderRadius.circular(4),
-            boxShadow: isActive
-                ? [
-                    BoxShadow(
-                      color: SDChatColors.primary.withValues(alpha: 0.45),
-                      blurRadius: 8,
-                      spreadRadius: 1,
-                    ),
-                  ]
-                : null,
-          ),
-        );
-      }),
+    final colors = context.sdColors;
+    final reduceMotion = context.sdReduceMotion;
+
+    return Semantics(
+      label: 'Étape ${currentIndex + 1} sur $count',
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: List.generate(count, (index) {
+          final bool isActive = index == currentIndex;
+          return AnimatedContainer(
+            duration: reduceMotion ? Duration.zero : SDMotion.normal,
+            curve: SDMotion.curve,
+            margin: const EdgeInsets.symmetric(horizontal: SDSpacing.xs),
+            height: 6,
+            width: isActive ? 28 : 7,
+            decoration: BoxDecoration(
+              color: isActive ? colors.accent : colors.borderMedium,
+              borderRadius: BorderRadius.circular(SDRadius.xs),
+              boxShadow: isActive
+                  ? [
+                      BoxShadow(
+                        color: colors.accent.withValues(alpha: 0.4),
+                        blurRadius: 8,
+                        spreadRadius: 1,
+                      ),
+                    ]
+                  : null,
+            ),
+          );
+        }),
+      ),
     );
   }
 }

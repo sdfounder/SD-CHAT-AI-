@@ -2,6 +2,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../../core/theme/sd_chat_colors.dart';
+import '../../../core/theme/sd_chat_palette_extension.dart';
+import '../../../core/theme/sd_chat_tokens.dart';
 import '../../../core/config/app_config.dart';
 import '../../../core/services/chat_api_service.dart';
 import '../../../core/services/sync_service.dart';
@@ -9,6 +11,9 @@ import '../../../shared/models/conversation.dart';
 import '../../../shared/models/chat_message.dart';
 import '../../../shared/models/chat_attachment.dart';
 import '../../../shared/models/user_quota.dart';
+import '../../../shared/widgets/sd_button.dart';
+import '../../../shared/widgets/sd_card.dart';
+import '../../../shared/widgets/sd_responsive_shell.dart';
 import '../widgets/chat_input_bar.dart';
 import '../widgets/message_bubble.dart';
 import '../widgets/typing_indicator.dart';
@@ -28,7 +33,6 @@ class ChatScreen extends StatefulWidget {
 class _ChatScreenState extends State<ChatScreen> {
   final ChatApiService _chatApi = ChatApiService();
   final ScrollController _scrollController = ScrollController();
-  final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
 
   Conversation? _currentConversation;
   List<ChatMessage> _messages = [];
@@ -37,6 +41,8 @@ class _ChatScreenState extends State<ChatScreen> {
   bool _isStreaming = false;
   ChatStreamHandle? _currentStreamHandle;
   Timer? _streamThrottleTimer;
+  ValueNotifier<String>? _streamingContentNotifier;
+  String? _streamingMessageId;
 
   // Modèle IA sélectionné manuellement (débloqué pour plans VIP & Black)
   String? _selectedModel;
@@ -65,10 +71,17 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
+  void _clearStreamingNotifier() {
+    _streamingMessageId = null;
+    _streamingContentNotifier?.dispose();
+    _streamingContentNotifier = null;
+  }
+
   @override
   void dispose() {
     SyncService.instance.removeListener(_onSyncChanged);
     _streamThrottleTimer?.cancel();
+    _clearStreamingNotifier();
     _currentStreamHandle?.cancel();
     _scrollController.dispose();
     super.dispose();
@@ -109,6 +122,8 @@ class _ChatScreenState extends State<ChatScreen> {
   void _startNewChat() {
     HapticFeedback.lightImpact();
     _currentStreamHandle?.cancel();
+    _streamThrottleTimer?.cancel();
+    _clearStreamingNotifier();
     setState(() {
       _currentConversation = null;
       _messages = [];
@@ -120,6 +135,8 @@ class _ChatScreenState extends State<ChatScreen> {
 
   Future<void> _loadConversation(Conversation conv) async {
     _currentStreamHandle?.cancel();
+    _streamThrottleTimer?.cancel();
+    _clearStreamingNotifier();
     setState(() {
       _currentConversation = conv;
       _isLoading = true;
@@ -147,6 +164,7 @@ class _ChatScreenState extends State<ChatScreen> {
       _streamThrottleTimer?.cancel();
       _streamThrottleTimer = null;
       _currentStreamHandle?.cancel();
+      _clearStreamingNotifier();
       setState(() {
         _isStreaming = false;
         if (_messages.isNotEmpty && _messages.last.isAssistant && _messages.last.isStreaming) {
@@ -199,6 +217,10 @@ class _ChatScreenState extends State<ChatScreen> {
       isStreaming: true,
     );
 
+    _clearStreamingNotifier();
+    _streamingMessageId = assistantMessage.id;
+    _streamingContentNotifier = ValueNotifier<String>('');
+
     setState(() {
       _messages.add(userMessage);
       _messages.add(assistantMessage);
@@ -236,8 +258,8 @@ class _ChatScreenState extends State<ChatScreen> {
         assistantMessage.content += token;
         if (_streamThrottleTimer == null || !_streamThrottleTimer!.isActive) {
           _streamThrottleTimer = Timer(const Duration(milliseconds: 40), () {
-            if (mounted) {
-              setState(() {});
+            if (mounted && _streamingContentNotifier != null) {
+              _streamingContentNotifier!.value = assistantMessage.content;
               _scrollToBottom();
             }
           });
@@ -247,6 +269,7 @@ class _ChatScreenState extends State<ChatScreen> {
         _streamThrottleTimer?.cancel();
         _streamThrottleTimer = null;
         if (mounted) {
+          _clearStreamingNotifier();
           setState(() {
             assistantMessage.isStreaming = false;
             _isStreaming = false;
@@ -270,6 +293,7 @@ class _ChatScreenState extends State<ChatScreen> {
               errorMsg.toLowerCase().contains('quota') ||
               errorMsg.contains('429');
 
+          _clearStreamingNotifier();
           setState(() {
             assistantMessage.isStreaming = false;
             _isStreaming = false;
@@ -692,264 +716,245 @@ class _ChatScreenState extends State<ChatScreen> {
 
   @override
   Widget build(BuildContext context) {
-
+    final colors = context.sdColors;
     final title = _currentConversation?.title ?? 'SD CHAT AI';
 
-    return Scaffold(
-      key: _scaffoldKey,
-      backgroundColor: SDChatColors.background,
-      appBar: AppBar(
-        leading: IconButton(
-          icon: const Icon(Icons.menu_rounded, color: SDChatColors.textPrimary),
-          onPressed: () {
-            HapticFeedback.selectionClick();
-            _scaffoldKey.currentState?.openDrawer();
-          },
-        ),
-        title: Row(
-          children: [
-            const SDChatLogo(size: 26),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    title,
-                    style: const TextStyle(
-                      fontSize: 15.5,
-                      fontWeight: FontWeight.w700,
-                      color: SDChatColors.textPrimary,
-                      letterSpacing: -0.2,
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+    return SDResponsiveShell(
+      title: Row(
+        children: [
+          const SDChatLogo(size: 26),
+          const SizedBox(width: SDSpacing.md - 2),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  title,
+                  style: TextStyle(
+                    fontSize: 15.5,
+                    fontWeight: FontWeight.w700,
+                    color: colors.textPrimary,
+                    letterSpacing: -0.2,
                   ),
-                  InkWell(
-                    onTap: () {
-                      HapticFeedback.selectionClick();
-                      SyncService.instance.syncAll(force: true);
-                      _checkBackendConnection();
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                InkWell(
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    SyncService.instance.syncAll(force: true);
+                    _checkBackendConnection();
+                  },
+                  borderRadius: BorderRadius.circular(4),
+                  child: AnimatedBuilder(
+                    animation: SyncService.instance,
+                    builder: (context, _) {
+                      final sync = SyncService.instance;
+                      final status = sync.status;
+
+                      Color indicatorColor;
+                      String statusText;
+                      bool showSpinner = false;
+
+                      switch (status) {
+                        case SyncState.synced:
+                          indicatorColor = colors.success;
+                          statusText = 'Connecté • En ligne';
+                          break;
+                        case SyncState.syncing:
+                          indicatorColor = colors.accent;
+                          statusText = 'Synchronisation…';
+                          showSpinner = true;
+                          break;
+                        case SyncState.serverUnavailable:
+                          indicatorColor = colors.warning;
+                          statusText = 'Serveur temporairement indisponible';
+                          break;
+                        case SyncState.offline:
+                        case SyncState.error:
+                          indicatorColor = colors.error;
+                          statusText = 'Hors ligne • Données locales';
+                          break;
+                      }
+
+                      return Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (showSpinner)
+                            SizedBox(
+                              width: 8,
+                              height: 8,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 1.5,
+                                color: colors.accent,
+                              ),
+                            )
+                          else
+                            Container(
+                              width: 7,
+                              height: 7,
+                              decoration: BoxDecoration(
+                                color: indicatorColor,
+                                shape: BoxShape.circle,
+                              ),
+                            ),
+                          const SizedBox(width: 5),
+                          Flexible(
+                            child: Text(
+                              statusText,
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: (status == SyncState.serverUnavailable || status == SyncState.offline)
+                                    ? indicatorColor
+                                    : colors.textMuted,
+                                fontWeight: FontWeight.w500,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
+                      );
                     },
-                    borderRadius: BorderRadius.circular(4),
-                    child: AnimatedBuilder(
-                animation: SyncService.instance,
-                builder: (context, _) {
-                  final sync = SyncService.instance;
-                  final status = sync.status;
-
-                  Color indicatorColor;
-                  String statusText;
-                  bool showSpinner = false;
-
-                  switch (status) {
-                    case SyncState.synced:
-                      indicatorColor = SDChatColors.online;
-                      statusText = 'Connecté • En ligne';
-                      break;
-                    case SyncState.syncing:
-                      indicatorColor = SDChatColors.primary;
-                      statusText = 'Synchronisation…';
-                      showSpinner = true;
-                      break;
-                    case SyncState.serverUnavailable:
-                      indicatorColor = SDChatColors.warning;
-                      statusText = 'Serveur temporairement indisponible';
-                      break;
-                    case SyncState.offline:
-                    case SyncState.error:
-                      indicatorColor = SDChatColors.error;
-                      statusText = 'Hors ligne • Données locales';
-                      break;
-                  }
-
-                  return Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (showSpinner)
-                        const SizedBox(
-                          width: 8,
-                          height: 8,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 1.5,
-                            color: SDChatColors.primary,
-                          ),
-                        )
-                      else
-                        Container(
-                          width: 7,
-                          height: 7,
-                          decoration: BoxDecoration(
-                            color: indicatorColor,
-                            shape: BoxShape.circle,
-                            boxShadow: (status == SyncState.synced)
-                                ? [
-                                    BoxShadow(
-                                      color: SDChatColors.online.withValues(alpha: 0.5),
-                                      blurRadius: 4,
-                                      spreadRadius: 1,
-                                    ),
-                                  ]
-                                : null,
-                          ),
-                        ),
-                      const SizedBox(width: 5),
-                      Flexible(
-                        child: Text(
-                          statusText,
-                          style: TextStyle(
-                            fontSize: 11,
-                            color: (status == SyncState.serverUnavailable || status == SyncState.offline)
-                                ? indicatorColor
-                                : SDChatColors.textMuted,
-                            fontWeight: FontWeight.w500,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                    ],
-                  );
-                },
-              ),
-            ),
-          ],
-        ),
-      ),
-    ],
-  ),
-        actions: [
-          // Sélecteur de Modèle IA (SD AI Gateway)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 2),
-            child: InkWell(
-              onTap: _openModelSelector,
-              borderRadius: BorderRadius.circular(16),
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-                decoration: BoxDecoration(
-                  color: (_userQuota?.canSelectModel == true && _selectedModel != null)
-                      ? SDChatColors.primary.withValues(alpha: 0.18)
-                      : SDChatColors.surfaceHighlight,
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(
-                    color: (_userQuota?.canSelectModel == true && _selectedModel != null)
-                        ? SDChatColors.primary.withValues(alpha: 0.6)
-                        : SDChatColors.borderSubtle,
-                    width: 0.8,
                   ),
                 ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      (_userQuota?.canSelectModel == true && _selectedModel != null)
-                          ? Icons.psychology_rounded
-                          : Icons.hub_rounded,
-                      size: 13,
-                      color: (_userQuota?.canSelectModel == true && _selectedModel != null)
-                          ? SDChatColors.primary
-                          : SDChatColors.textSecondary,
-                    ),
-                    const SizedBox(width: 4),
-                    Text(
-                      _selectedModel != null
-                          ? _formatModelShortName(_selectedModel!)
-                          : 'Auto',
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        color: (_userQuota?.canSelectModel == true && _selectedModel != null)
-                            ? SDChatColors.primary
-                            : SDChatColors.textSecondary,
-                      ),
-                    ),
-                    const SizedBox(width: 2),
-                    const Icon(Icons.keyboard_arrow_down_rounded, size: 13, color: SDChatColors.textMuted),
-                  ],
-                ),
-              ),
+              ],
             ),
           ),
-          if (_userQuota != null)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 4),
+        ],
+      ),
+      actions: [
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 2),
+          child: Semantics(
+            button: true,
+            label: 'Sélectionner le modèle IA',
+            child: Tooltip(
+              message: 'Modèle IA',
               child: InkWell(
-                onTap: () {
-                  HapticFeedback.selectionClick();
-                  QuotaDialog.show(context, _userQuota!, onRefresh: _loadUserQuota);
-                },
-                borderRadius: BorderRadius.circular(16),
+                onTap: _openModelSelector,
+                borderRadius: BorderRadius.circular(SDRadius.lg),
                 child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
                   decoration: BoxDecoration(
-                    color: _userQuota!.isPremium
-                        ? SDChatColors.primary.withValues(alpha: 0.15)
-                        : (_userQuota!.isQuotaExceeded
-                            ? SDChatColors.error.withValues(alpha: 0.15)
-                            : SDChatColors.surfaceHighlight),
-                    borderRadius: BorderRadius.circular(16),
+                    color: (_userQuota?.canSelectModel == true && _selectedModel != null)
+                        ? colors.accentDim
+                        : colors.surfaceHighlight,
+                    borderRadius: BorderRadius.circular(SDRadius.lg),
                     border: Border.all(
-                      color: _userQuota!.isPremium
-                          ? SDChatColors.primary.withValues(alpha: 0.6)
-                          : (_userQuota!.isQuotaExceeded
-                              ? SDChatColors.error.withValues(alpha: 0.5)
-                              : SDChatColors.borderSubtle),
+                      color: (_userQuota?.canSelectModel == true && _selectedModel != null)
+                          ? colors.accent.withValues(alpha: 0.6)
+                          : colors.border,
                       width: 0.8,
                     ),
-                    boxShadow: _userQuota!.isPremium
-                        ? [
-                            BoxShadow(
-                              color: SDChatColors.primary.withValues(alpha: 0.15),
-                              blurRadius: 8,
-                              spreadRadius: 1,
-                            ),
-                          ]
-                        : null,
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Icon(
-                        _userQuota!.isPremium
-                            ? Icons.workspace_premium_rounded
-                            : Icons.bolt_rounded,
-                        size: 14,
-                        color: _userQuota!.isPremium
-                            ? SDChatColors.primary
-                            : (_userQuota!.isQuotaExceeded
-                                ? SDChatColors.error
-                                : SDChatColors.textSecondary),
+                        (_userQuota?.canSelectModel == true && _selectedModel != null)
+                            ? Icons.psychology_rounded
+                            : Icons.hub_rounded,
+                        size: 13,
+                        color: (_userQuota?.canSelectModel == true && _selectedModel != null)
+                            ? colors.accent
+                            : colors.textSecondary,
                       ),
                       const SizedBox(width: 4),
                       Text(
-                        _userQuota!.isPremium
-                            ? 'Premium'
-                            : '${_userQuota!.messagesRemaining}/${_userQuota!.messagesLimit}',
+                        _selectedModel != null ? _formatModelShortName(_selectedModel!) : 'Auto',
                         style: TextStyle(
-                          fontSize: 11.5,
+                          fontSize: 11,
                           fontWeight: FontWeight.w700,
-                          color: _userQuota!.isPremium
-                              ? SDChatColors.primary
-                              : (_userQuota!.isQuotaExceeded
-                                  ? SDChatColors.error
-                                  : SDChatColors.textPrimary),
+                          color: (_userQuota?.canSelectModel == true && _selectedModel != null)
+                              ? colors.accent
+                              : colors.textSecondary,
                         ),
                       ),
+                      const SizedBox(width: 2),
+                      Icon(Icons.keyboard_arrow_down_rounded, size: 13, color: colors.textMuted),
                     ],
                   ),
                 ),
               ),
             ),
-          IconButton(
-            icon: const Icon(Icons.edit_note_rounded, size: 24, color: SDChatColors.textSecondary),
+          ),
+        ),
+        if (_userQuota != null)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 4),
+            child: Semantics(
+              button: true,
+              label: 'Voir les quotas et le plan',
+              child: Tooltip(
+                message: 'Quotas & Plan',
+                child: InkWell(
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    QuotaDialog.show(context, _userQuota!, onRefresh: _loadUserQuota);
+                  },
+                  borderRadius: BorderRadius.circular(SDRadius.lg),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: _userQuota!.isPremium
+                          ? colors.accentDim
+                          : (_userQuota!.isQuotaExceeded
+                              ? colors.error.withValues(alpha: 0.15)
+                              : colors.surfaceHighlight),
+                      borderRadius: BorderRadius.circular(SDRadius.lg),
+                      border: Border.all(
+                        color: _userQuota!.isPremium
+                            ? colors.accent.withValues(alpha: 0.6)
+                            : (_userQuota!.isQuotaExceeded
+                                ? colors.error.withValues(alpha: 0.5)
+                                : colors.border),
+                        width: 0.8,
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          _userQuota!.isPremium ? Icons.workspace_premium_rounded : Icons.bolt_rounded,
+                          size: 14,
+                          color: _userQuota!.isPremium
+                              ? colors.accent
+                              : (_userQuota!.isQuotaExceeded ? colors.error : colors.textSecondary),
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          _userQuota!.isPremium
+                              ? 'Premium'
+                              : '${_userQuota!.messagesRemaining}/${_userQuota!.messagesLimit}',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: _userQuota!.isPremium
+                                ? colors.accent
+                                : (_userQuota!.isQuotaExceeded ? colors.error : colors.textPrimary),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        Semantics(
+          button: true,
+          label: 'Nouveau chat',
+          child: IconButton(
+            icon: Icon(Icons.edit_note_rounded, size: 24, color: colors.textSecondary),
             tooltip: 'Nouveau chat',
             onPressed: _startNewChat,
           ),
-        ],
-      ),
-      drawer: ConversationsDrawer(
+        ),
+      ],
+      sidebar: ConversationsDrawer(
+        isEmbedded: true,
         activeConversationId: _currentConversation?.id,
         onSelectConversation: _loadConversation,
         onNewChat: _startNewChat,
@@ -961,129 +966,124 @@ class _ChatScreenState extends State<ChatScreen> {
           }
         },
       ),
-      body: Column(
-        children: [
-          Expanded(
-            child: _isLoading
-                ? const Center(
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: SDChatColors.primary,
-                    ),
-                  )
-                : _messages.isEmpty
-                    ? EmptyChatHero(onSelectPrompt: (p) => _sendMessage(p))
-                    : ListView.builder(
-                        controller: _scrollController,
-                        physics: const AlwaysScrollableScrollPhysics(
-                          parent: BouncingScrollPhysics(),
-                        ),
-                        padding: const EdgeInsets.only(top: 8, bottom: 16),
-                        itemCount: _messages.length + (_lastErrorMessage != null ? 1 : 0),
-                        itemBuilder: (context, index) {
-                          // Affichage de la carte d'erreur et bouton Réessayer
-                          if (index == _messages.length && _lastErrorMessage != null) {
-                            return _buildErrorCard();
-                          }
+      body: _isLoading
+          ? Center(
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                color: colors.accent,
+              ),
+            )
+          : _messages.isEmpty
+              ? EmptyChatHero(onSelectPrompt: (p) => _sendMessage(p))
+              : ListView.builder(
+                  controller: _scrollController,
+                  physics: const AlwaysScrollableScrollPhysics(
+                    parent: BouncingScrollPhysics(),
+                  ),
+                  padding: const EdgeInsets.only(top: SDSpacing.sm, bottom: SDSpacing.lg),
+                  itemCount: _messages.length + (_lastErrorMessage != null ? 1 : 0),
+                  itemBuilder: (context, index) {
+                    if (index == _messages.length && _lastErrorMessage != null) {
+                      return _buildErrorCard(context);
+                    }
 
-                          final msg = _messages[index];
-                          // Indicateur de frappe si l'assistant attend le premier token
-                          if (msg.isAssistant && msg.isStreaming && msg.content.isEmpty) {
+                    final msg = _messages[index];
+                    if (msg.id == _streamingMessageId && _streamingContentNotifier != null) {
+                      return ValueListenableBuilder<String>(
+                        key: ValueKey(msg.id),
+                        valueListenable: _streamingContentNotifier!,
+                        builder: (context, streamedText, _) {
+                          if (streamedText.isEmpty && msg.isStreaming) {
                             return const RepaintBoundary(child: TypingIndicator());
                           }
                           return RepaintBoundary(
-                            key: ValueKey(msg.id),
                             child: MessageBubble(
                               message: msg,
-                              onEdit: msg.isUser ? _handleEditUserMessage : null,
+                              contentOverride: streamedText,
+                              onEdit: null,
                             ),
                           );
                         },
+                      );
+                    }
+
+                    if (msg.isAssistant && msg.isStreaming && msg.content.isEmpty) {
+                      return const RepaintBoundary(child: TypingIndicator());
+                    }
+                    return RepaintBoundary(
+                      key: ValueKey(msg.id),
+                      child: MessageBubble(
+                        message: msg,
+                        onEdit: msg.isUser ? _handleEditUserMessage : null,
                       ),
-          ),
-          ChatInputBar(
-            conversationId: _currentConversation?.id,
-            onSend: (text, atts) => _sendMessage(text, attachments: atts),
-            isStreaming: _isStreaming,
-            onStop: _stopGeneration,
-          ),
-        ],
+                    );
+                  },
+                ),
+      bottomBar: ChatInputBar(
+        conversationId: _currentConversation?.id,
+        onSend: (text, atts) => _sendMessage(text, attachments: atts),
+        isStreaming: _isStreaming,
+        onStop: _stopGeneration,
       ),
     );
   }
 
-  Widget _buildErrorCard() {
-    return Container(
-      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: SDChatColors.surface,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: SDChatColors.error.withValues(alpha: 0.45), width: 1),
-        boxShadow: [
-          BoxShadow(
-            color: SDChatColors.error.withValues(alpha: 0.1),
-            blurRadius: 10,
-            offset: const Offset(0, 2),
-          ),
-        ],
-      ),
-      child: Row(
-        children: [
-          Container(
-            padding: const EdgeInsets.all(8),
-            decoration: BoxDecoration(
-              color: SDChatColors.error.withValues(alpha: 0.15),
-              shape: BoxShape.circle,
+  Widget _buildErrorCard(BuildContext context) {
+    final colors = context.sdColors;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: SDSpacing.lg, vertical: SDSpacing.sm),
+      child: SDCard(
+        padding: const EdgeInsets.all(SDSpacing.md + 2),
+        borderRadius: SDRadius.md + 2,
+        child: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(SDSpacing.sm),
+              decoration: BoxDecoration(
+                color: colors.error.withValues(alpha: 0.15),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(Icons.error_outline_rounded, color: colors.error, size: 18),
             ),
-            child: const Icon(Icons.error_outline_rounded, color: SDChatColors.error, size: 18),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Text(
-                  'Une erreur est survenue',
-                  style: TextStyle(
-                    color: SDChatColors.error,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
+            const SizedBox(width: SDSpacing.md),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    'Une erreur est survenue',
+                    style: TextStyle(
+                      color: colors.error,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  _lastErrorMessage ?? 'Vérifiez la connexion au backend Cloud',
-                  style: const TextStyle(
-                    color: SDChatColors.textSecondary,
-                    fontSize: 11.5,
+                  const SizedBox(height: 2),
+                  Text(
+                    _lastErrorMessage ?? 'Vérifiez la connexion au backend Cloud',
+                    style: TextStyle(
+                      color: colors.textSecondary,
+                      fontSize: 11.5,
+                    ),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
                   ),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 8),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: SDChatColors.surfaceHighlight,
-              foregroundColor: SDChatColors.primary,
-              elevation: 0,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(10),
-                side: const BorderSide(color: SDChatColors.primary, width: 0.8),
+                ],
               ),
             ),
-            onPressed: () {
-              HapticFeedback.lightImpact();
-              _retryLastFailedMessage();
-            },
-            child: const Text('Réessayer', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-          ),
-        ],
+            const SizedBox(width: SDSpacing.sm),
+            SDButton(
+              label: 'Réessayer',
+              size: SDButtonSize.sm,
+              variant: SDButtonVariant.secondary,
+              onPressed: () {
+                HapticFeedback.lightImpact();
+                _retryLastFailedMessage();
+              },
+            ),
+          ],
+        ),
       ),
     );
   }

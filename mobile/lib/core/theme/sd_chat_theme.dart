@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'sd_chat_colors.dart';
+import 'sd_chat_palette_extension.dart';
 
 class SDChatTheme {
   static ThemeData get darkTheme => buildTheme(brightness: Brightness.dark);
@@ -10,22 +11,26 @@ class SDChatTheme {
     required Brightness brightness,
     Color? accentColor,
   }) {
-    final primary = accentColor ?? SDChatColors.primary;
     final isDark = brightness == Brightness.dark;
+    final palette = isDark
+        ? SDChatPaletteExtension.dark(accentColor: accentColor)
+        : SDChatPaletteExtension.light(accentColor: accentColor);
+    final primary = palette.accent;
 
-    final bg = isDark ? SDChatColors.background : const Color(0xFFF8FAFC);
-    final surface = isDark ? SDChatColors.surface : const Color(0xFFFFFFFF);
-    final surfaceElevated = isDark ? SDChatColors.surfaceElevated : const Color(0xFFF1F5F9);
-    final borderSubtle = isDark ? SDChatColors.borderSubtle : const Color(0xFFE2E8F0);
-    final borderMedium = isDark ? SDChatColors.borderMedium : const Color(0xFFCBD5E1);
-    final textPrimary = isDark ? SDChatColors.textPrimary : const Color(0xFF0F172A);
-    final textSecondary = isDark ? SDChatColors.textSecondary : const Color(0xFF475569);
-    final textMuted = isDark ? SDChatColors.textMuted : const Color(0xFF94A3B8);
+    final bg = palette.background;
+    final surface = palette.surface;
+    final surfaceElevated = palette.surfaceSecondary;
+    final borderSubtle = palette.border;
+    final borderMedium = palette.borderMedium;
+    final textPrimary = palette.textPrimary;
+    final textSecondary = palette.textSecondary;
+    final textMuted = palette.textMuted;
 
     return ThemeData(
       useMaterial3: true,
       brightness: brightness,
       scaffoldBackgroundColor: bg,
+      extensions: <ThemeExtension<dynamic>>[palette],
       colorScheme: isDark
           ? ColorScheme.dark(
               primary: primary,

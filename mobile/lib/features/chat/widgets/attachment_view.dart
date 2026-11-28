@@ -1,11 +1,14 @@
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import '../../../core/theme/sd_chat_colors.dart';
+import '../../../core/theme/sd_chat_palette_extension.dart';
+import '../../../core/theme/sd_chat_tokens.dart';
 import '../../../core/services/auth_service.dart';
 import '../../../core/services/chat_api_service.dart';
 import '../../../core/services/sd_api_http_client.dart';
 import '../../../shared/models/chat_attachment.dart';
+import '../../../shared/widgets/sd_card.dart';
+import '../../../shared/widgets/sd_sheet_header.dart';
 
 class MessageAttachmentsView extends StatelessWidget {
   final List<ChatAttachment> attachments;
@@ -67,7 +70,7 @@ class MessageAttachmentsView extends StatelessWidget {
         fit: BoxFit.cover,
         width: 160,
         height: 160,
-        errorBuilder: (context, error, stackTrace) => _buildPlaceholder(),
+        errorBuilder: (context, error, stackTrace) => _buildPlaceholder(context),
       );
     } else {
       final url = ChatApiService().getAttachmentUrl(att.id);
@@ -79,76 +82,83 @@ class MessageAttachmentsView extends StatelessWidget {
         height: 160,
         loadingBuilder: (context, child, progress) {
           if (progress == null) return child;
+          final colors = context.sdColors;
           return Container(
             width: 160,
             height: 160,
-            color: SDChatColors.surface,
-            child: const Center(
+            color: colors.surface,
+            child: Center(
               child: SizedBox(
                 width: 24,
                 height: 24,
                 child: CircularProgressIndicator(
                   strokeWidth: 2,
-                  color: SDChatColors.primary,
+                  color: colors.accent,
                 ),
               ),
             ),
           );
         },
-        errorBuilder: (context, error, stackTrace) => _buildPlaceholder(),
+        errorBuilder: (context, error, stackTrace) => _buildPlaceholder(context),
       );
     }
 
-    return GestureDetector(
-      onTap: () => _openFullScreenImage(context, att),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(12),
-        child: Container(
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(
-              color: SDChatColors.borderMedium,
-              width: 1,
+    final colors = context.sdColors;
+    return Semantics(
+      button: true,
+      label: 'Ouvrir l\'image ${att.fileName}',
+      child: GestureDetector(
+        onTap: () => _openFullScreenImage(context, att),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(SDRadius.md),
+          child: Container(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(SDRadius.md),
+              border: Border.all(
+                color: colors.borderMedium,
+                width: 1,
+              ),
             ),
-          ),
-          child: Stack(
-            children: [
-              imageWidget,
-              Positioned(
-                bottom: 4,
-                right: 4,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: Colors.black.withValues(alpha: 0.65),
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: Text(
-                    att.formattedSize,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 10,
-                      fontWeight: FontWeight.w500,
+            child: Stack(
+              children: [
+                imageWidget,
+                Positioned(
+                  bottom: 4,
+                  right: 4,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.65),
+                      borderRadius: BorderRadius.circular(SDRadius.xs),
+                    ),
+                    child: Text(
+                      att.formattedSize,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 10,
+                        fontWeight: FontWeight.w500,
+                      ),
                     ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
     );
   }
 
-  Widget _buildPlaceholder() {
+  Widget _buildPlaceholder(BuildContext context) {
+    final colors = context.sdColors;
     return Container(
       width: 160,
       height: 160,
-      color: SDChatColors.surfaceHighlight,
-      child: const Center(
+      color: colors.surfaceHighlight,
+      child: Center(
         child: Icon(
           Icons.broken_image_rounded,
-          color: SDChatColors.textMuted,
+          color: colors.textMuted,
           size: 32,
         ),
       ),
@@ -156,78 +166,67 @@ class MessageAttachmentsView extends StatelessWidget {
   }
 
   Widget _buildTextFileCard(BuildContext context, ChatAttachment att) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 4),
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          onTap: () => _openTextFileViewer(context, att),
-          borderRadius: BorderRadius.circular(10),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            decoration: BoxDecoration(
-              color: SDChatColors.surface,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(
-                color: SDChatColors.borderMedium,
-                width: 0.8,
+    final colors = context.sdColors;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: SDSpacing.xs),
+      child: SDCard(
+        padding: const EdgeInsets.symmetric(horizontal: SDSpacing.md, vertical: SDSpacing.sm),
+        borderRadius: SDRadius.md - 2,
+        semanticLabel: 'Ouvrir le document ${att.fileName}',
+        onTap: () => _openTextFileViewer(context, att),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              padding: const EdgeInsets.all(6),
+              decoration: BoxDecoration(
+                color: colors.surfaceHighlight,
+                borderRadius: BorderRadius.circular(SDRadius.sm),
+                border: Border.all(
+                  color: colors.accent.withValues(alpha: 0.4),
+                  width: 0.6,
+                ),
+              ),
+              child: Icon(
+                Icons.description_rounded,
+                color: colors.accent,
+                size: 18,
               ),
             ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(6),
-                  decoration: BoxDecoration(
-                    color: SDChatColors.surfaceHighlight,
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(
-                      color: SDChatColors.primary.withValues(alpha: 0.4),
-                      width: 0.6,
+            const SizedBox(width: SDSpacing.md - 2),
+            Flexible(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    att.fileName,
+                    style: TextStyle(
+                      color: colors.textPrimary,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    'Document texte • ${att.formattedSize}',
+                    style: TextStyle(
+                      color: colors.textMuted,
+                      fontSize: 11,
                     ),
                   ),
-                  child: const Icon(
-                    Icons.description_rounded,
-                    color: SDChatColors.primary,
-                    size: 18,
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Flexible(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        att.fileName,
-                        style: const TextStyle(
-                          color: SDChatColors.textPrimary,
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        'Document texte • ${att.formattedSize}',
-                        style: const TextStyle(
-                          color: SDChatColors.textMuted,
-                          fontSize: 11,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 10),
-                const Icon(
-                  Icons.visibility_outlined,
-                  size: 16,
-                  color: SDChatColors.textSecondary,
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
+            const SizedBox(width: SDSpacing.md - 2),
+            Icon(
+              Icons.visibility_outlined,
+              size: 16,
+              color: colors.textSecondary,
+            ),
+          ],
         ),
       ),
     );
@@ -251,7 +250,7 @@ class MessageAttachmentsView extends StatelessWidget {
                 child: Center(
                   child: Text(
                     att.formattedSize,
-                    style: const TextStyle(color: SDChatColors.textMuted, fontSize: 12),
+                    style: const TextStyle(color: Colors.white70, fontSize: 12),
                   ),
                 ),
               ),
@@ -279,12 +278,13 @@ class MessageAttachmentsView extends StatelessWidget {
   }
 
   void _openTextFileViewer(BuildContext context, ChatAttachment att) {
+    final colors = context.sdColors;
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: SDChatColors.surface,
+      backgroundColor: colors.surface,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(SDRadius.xl)),
       ),
       builder: (ctx) => _TextFileViewerSheet(attachment: att),
     );
@@ -336,71 +336,42 @@ class _TextFileViewerSheetState extends State<_TextFileViewerSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final colors = context.sdColors;
     return SizedBox(
       height: MediaQuery.of(context).size.height * 0.75,
       child: Column(
         children: [
-          // Poignée et entête
-          Container(
-            margin: const EdgeInsets.only(top: 8, bottom: 8),
-            width: 36,
-            height: 4,
-            decoration: BoxDecoration(
-              color: SDChatColors.borderMedium,
-              borderRadius: BorderRadius.circular(2),
-            ),
+          SDSheetHeader(
+            title: widget.attachment.fileName,
+            subtitle: widget.attachment.formattedSize,
+            icon: Icons.description_rounded,
+            onClose: () => Navigator.pop(context),
           ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-            child: Row(
-              children: [
-                const Icon(Icons.description_rounded, color: SDChatColors.primary, size: 20),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    widget.attachment.fileName,
-                    style: const TextStyle(
-                      color: SDChatColors.textPrimary,
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600,
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-                Text(
-                  widget.attachment.formattedSize,
-                  style: const TextStyle(color: SDChatColors.textMuted, fontSize: 12),
-                ),
-              ],
-            ),
-          ),
-          const Divider(color: SDChatColors.borderSubtle, height: 1),
           // Contenu du document
           Expanded(
             child: _isLoading
-                ? const Center(
+                ? Center(
                     child: CircularProgressIndicator(
                       strokeWidth: 2,
-                      color: SDChatColors.primary,
+                      color: colors.accent,
                     ),
                   )
                 : _errorMessage != null
                     ? Center(
                         child: Text(
                           _errorMessage!,
-                          style: const TextStyle(color: SDChatColors.error),
+                          style: TextStyle(color: colors.error),
                         ),
                       )
                     : SingleChildScrollView(
-                        padding: const EdgeInsets.all(18),
+                        padding: const EdgeInsets.all(SDSpacing.lg + 2),
                         child: SelectableText(
                           _content ?? '',
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontFamily: 'monospace',
                             fontSize: 13,
                             height: 1.5,
-                            color: SDChatColors.textPrimary,
+                            color: colors.textPrimary,
                           ),
                         ),
                       ),

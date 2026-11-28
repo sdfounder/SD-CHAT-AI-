@@ -1,7 +1,11 @@
 import 'package:flutter/material.dart';
-import '../../../core/services/settings_service.dart';
 import '../../../core/i18n/settings_strings.dart';
-import '../../../core/theme/sd_chat_colors.dart';
+import '../../../core/services/settings_service.dart';
+import '../../../core/theme/sd_chat_palette_extension.dart';
+import '../../../core/theme/sd_chat_tokens.dart';
+import '../../../shared/widgets/sd_button.dart';
+import '../../../shared/widgets/sd_card.dart';
+import '../../../shared/widgets/sd_sheet_header.dart';
 
 class FontSizeSliderSheet extends StatefulWidget {
   const FontSizeSliderSheet({super.key});
@@ -28,159 +32,142 @@ class _FontSizeSliderSheetState extends State<FontSizeSliderSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final colors = context.sdColors;
     final settings = SettingsService.instance;
     final currentLang = settings.languageCode;
+    final scaleLabel = _getScaleLabel(_currentScale, currentLang);
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
-      decoration: const BoxDecoration(
-        color: SDChatColors.surface,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      padding: const EdgeInsets.fromLTRB(
+        SDSpacing.xl,
+        SDSpacing.md,
+        SDSpacing.xl,
+        SDSpacing.xl,
+      ),
+      decoration: BoxDecoration(
+        color: colors.surface,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(SDRadius.xl)),
       ),
       child: SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Center(
-              child: Container(
-                width: 40,
-                height: 4,
-                margin: const EdgeInsets.only(bottom: 20),
-                decoration: BoxDecoration(
-                  color: SDChatColors.borderMedium,
-                  borderRadius: BorderRadius.circular(2),
-                ),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SDSheetHeader(
+                title: SettingsStrings.t('font_size_title', currentLang),
+                subtitle: SettingsStrings.t('font_size_subtitle', currentLang),
+                icon: Icons.format_size_rounded,
               ),
-            ),
-            Row(
-              children: [
-                const Icon(Icons.format_size_rounded, color: SDChatColors.primary, size: 22),
-                const SizedBox(width: 10),
-                Text(
-                  SettingsStrings.t('font_size_title', currentLang),
-                  style: const TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w700,
-                    color: SDChatColors.textPrimary,
+              const SizedBox(height: SDSpacing.sm),
+              Align(
+                alignment: Alignment.centerRight,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: SDSpacing.sm + 2,
+                    vertical: SDSpacing.xs,
                   ),
-                ),
-                const Spacer(),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                   decoration: BoxDecoration(
-                    color: SDChatColors.primary.withValues(alpha: 0.15),
-                    borderRadius: BorderRadius.circular(8),
+                    color: colors.accentDim,
+                    borderRadius: BorderRadius.circular(SDRadius.sm),
                   ),
                   child: Text(
-                    _getScaleLabel(_currentScale, currentLang),
-                    style: const TextStyle(
-                      color: SDChatColors.primary,
+                    scaleLabel,
+                    style: TextStyle(
+                      color: colors.accent,
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
                     ),
                   ),
                 ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Text(
-              SettingsStrings.t('font_size_subtitle', currentLang),
-              style: const TextStyle(
-                fontSize: 13,
-                color: SDChatColors.textSecondary,
               ),
-            ),
-            const SizedBox(height: 20),
+              const SizedBox(height: SDSpacing.lg),
 
-            // Aperçu dynamique du texte
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: SDChatColors.surfaceElevated,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: SDChatColors.borderMedium, width: 0.8),
+              // Aperçu dynamique du texte
+              SDCard(
+                variant: SDCardVariant.elevated,
+                padding: const EdgeInsets.all(SDSpacing.lg),
+                borderRadius: SDRadius.md,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Container(
+                          width: 8,
+                          height: 8,
+                          decoration: BoxDecoration(
+                            color: colors.accent,
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                        const SizedBox(width: SDSpacing.sm),
+                        Text(
+                          'Aperçu SD CHAT AI',
+                          style: TextStyle(
+                            fontSize: 11 * _currentScale,
+                            fontWeight: FontWeight.w600,
+                            color: colors.textMuted,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: SDSpacing.sm + 2),
+                    Text(
+                      SettingsStrings.t('font_size_sample', currentLang),
+                      style: TextStyle(
+                        fontSize: 14 * _currentScale,
+                        color: colors.textPrimary,
+                        height: 1.5,
+                      ),
+                    ),
+                  ],
+                ),
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+              const SizedBox(height: SDSpacing.lg),
+
+              // Slider accessible
+              Row(
                 children: [
-                  Row(
-                    children: [
-                      Container(
-                        width: 8,
-                        height: 8,
-                        decoration: const BoxDecoration(
-                          color: SDChatColors.primary,
-                          shape: BoxShape.circle,
-                        ),
+                  Text('A', style: TextStyle(fontSize: 12, color: colors.textMuted)),
+                  Expanded(
+                    child: Semantics(
+                      slider: true,
+                      label: 'Taille du texte : $scaleLabel',
+                      child: Slider(
+                        value: _currentScale,
+                        min: 0.85,
+                        max: 1.30,
+                        divisions: 3,
+                        activeColor: colors.accent,
+                        inactiveColor: colors.borderMedium,
+                        onChanged: (val) {
+                          setState(() {
+                            _currentScale = val;
+                          });
+                          settings.setFontScale(val);
+                        },
                       ),
-                      const SizedBox(width: 8),
-                      Text(
-                        'Aperçu SD CHAT AI',
-                        style: TextStyle(
-                          fontSize: 11 * _currentScale,
-                          fontWeight: FontWeight.w600,
-                          color: SDChatColors.textMuted,
-                        ),
-                      ),
-                    ],
+                    ),
                   ),
-                  const SizedBox(height: 10),
                   Text(
-                    SettingsStrings.t('font_size_sample', currentLang),
+                    'A',
                     style: TextStyle(
-                      fontSize: 14 * _currentScale,
-                      color: SDChatColors.textPrimary,
-                      height: 1.5,
+                      fontSize: 20,
+                      color: colors.textPrimary,
+                      fontWeight: FontWeight.w700,
                     ),
                   ),
                 ],
               ),
-            ),
-            const SizedBox(height: 20),
-
-            // Slider
-            Row(
-              children: [
-                const Text('A', style: TextStyle(fontSize: 12, color: SDChatColors.textMuted)),
-                Expanded(
-                  child: Slider(
-                    value: _currentScale,
-                    min: 0.85,
-                    max: 1.30,
-                    divisions: 3,
-                    activeColor: SDChatColors.primary,
-                    inactiveColor: SDChatColors.borderMedium,
-                    onChanged: (val) {
-                      setState(() {
-                        _currentScale = val;
-                      });
-                      settings.setFontScale(val);
-                    },
-                  ),
-                ),
-                const Text('A', style: TextStyle(fontSize: 20, color: SDChatColors.textPrimary, fontWeight: FontWeight.w700)),
-              ],
-            ),
-            const SizedBox(height: 12),
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: SDChatColors.primary,
-                  foregroundColor: SDChatColors.background,
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                ),
+              const SizedBox(height: SDSpacing.md),
+              SDButton(
+                label: SettingsStrings.t('close', currentLang),
+                fullWidth: true,
                 onPressed: () => Navigator.pop(context),
-                child: Text(
-                  SettingsStrings.t('close', currentLang),
-                  style: const TextStyle(fontWeight: FontWeight.w700),
-                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

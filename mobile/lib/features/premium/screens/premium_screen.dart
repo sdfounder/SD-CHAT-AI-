@@ -1,10 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
-import '../../../core/theme/sd_chat_colors.dart';
 import '../../../core/services/billing_service.dart';
 import '../../../core/services/chat_api_service.dart';
+import '../../../core/theme/sd_chat_palette_extension.dart';
+import '../../../core/theme/sd_chat_tokens.dart';
 import '../../../shared/models/user_quota.dart';
+import '../../../shared/widgets/sd_button.dart';
+import '../../../shared/widgets/sd_card.dart';
+import '../../../shared/widgets/sd_sheet_header.dart';
 
 class SDPlanItem {
   final String id;
@@ -17,7 +21,6 @@ class SDPlanItem {
   final String fallback;
   final String? badge;
   final List<String> features;
-  final Color accentColor;
 
   const SDPlanItem({
     required this.id,
@@ -30,8 +33,17 @@ class SDPlanItem {
     required this.fallback,
     this.badge,
     required this.features,
-    required this.accentColor,
   });
+
+  Color resolveAccent(SDChatPaletteExtension colors, bool isDark) {
+    return switch (id) {
+      'free' => colors.textSecondary,
+      'premium' => colors.accent,
+      'vip' => isDark ? const Color(0xFF38BDF8) : const Color(0xFF0284C7),
+      'black' => isDark ? const Color(0xFFF5C058) : const Color(0xFFB45309),
+      _ => colors.accent,
+    };
+  }
 }
 
 const List<SDPlanItem> _kSDPlans = [
@@ -44,7 +56,6 @@ const List<SDPlanItem> _kSDPlans = [
     modelAccess: 'Modèle économique Gemini',
     memory: 'Contexte standard',
     fallback: 'Routage SD AI Gateway auto',
-    accentColor: SDChatColors.secondary,
     features: [
       '5 requêtes IA par jour',
       'Modèle économique Google Gemini',
@@ -63,7 +74,6 @@ const List<SDPlanItem> _kSDPlans = [
     memory: 'Mémoire conversationnelle active',
     fallback: 'Routage Gateway intelligent',
     badge: 'ACCESSIBLE',
-    accentColor: SDChatColors.primary,
     features: [
       '10 requêtes IA par jour',
       'Modèles autorisés & optimisés',
@@ -83,7 +93,6 @@ const List<SDPlanItem> _kSDPlans = [
     memory: 'Mémoire avancée longue durée',
     fallback: 'Bascule automatique de secours',
     badge: 'POPULAIRE',
-    accentColor: Color(0xFF38BDF8),
     features: [
       '25 requêtes IA par jour',
       'Sélection manuelle du modèle IA activée',
@@ -103,7 +112,6 @@ const List<SDPlanItem> _kSDPlans = [
     memory: 'Priorité SD absolue & illimitée',
     fallback: 'Multi-fournisseur renforcé',
     badge: 'PRESTIGE ULTRA',
-    accentColor: Color(0xFFF5C058),
     features: [
       'Haute capacité avec Fair Use garanti',
       'Accès complet aux modèles phares (Flagships)',
@@ -156,7 +164,6 @@ class _PremiumScreenState extends State<PremiumScreen> {
           _quota = q;
           _isLoading = false;
 
-          // Align selected index with user current plan
           final currentPlan = (q?.plan ?? sub?.planId ?? 'free').toLowerCase();
           final idx = _kSDPlans.indexWhere((p) => p.id == currentPlan);
           if (idx != -1) {
@@ -175,6 +182,7 @@ class _PremiumScreenState extends State<PremiumScreen> {
   }
 
   Future<void> _handleStripeCheckout(SDPlanItem plan) async {
+    final colors = context.sdColors;
     HapticFeedback.lightImpact();
     setState(() => _isActionLoading = true);
     try {
@@ -187,17 +195,23 @@ class _PremiumScreenState extends State<PremiumScreen> {
         final opened = await _billingService.launchExternalUrl(checkoutUrl);
         if (!opened && mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              backgroundColor: SDChatColors.surface,
-              content: Text('Impossible d\'ouvrir la page Stripe Checkout.'),
+            SnackBar(
+              backgroundColor: colors.surface,
+              content: Text(
+                'Impossible d\'ouvrir la page Stripe Checkout.',
+                style: TextStyle(color: colors.textPrimary),
+              ),
             ),
           );
         }
       } else if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            backgroundColor: SDChatColors.surface,
-            content: Text('Erreur lors de la génération de la session de paiement.'),
+          SnackBar(
+            backgroundColor: colors.surface,
+            content: Text(
+              'Erreur lors de la génération de la session de paiement.',
+              style: TextStyle(color: colors.textPrimary),
+            ),
           ),
         );
       }
@@ -205,8 +219,11 @@ class _PremiumScreenState extends State<PremiumScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            backgroundColor: SDChatColors.surface,
-            content: Text('Erreur: $e'),
+            backgroundColor: colors.surface,
+            content: Text(
+              'Erreur: $e',
+              style: TextStyle(color: colors.textPrimary),
+            ),
           ),
         );
       }
@@ -216,131 +233,113 @@ class _PremiumScreenState extends State<PremiumScreen> {
   }
 
   void _showMobileMoneyModal(SDPlanItem plan) {
+    final colors = context.sdColors;
     HapticFeedback.lightImpact();
     showModalBottomSheet(
       context: context,
-      backgroundColor: SDChatColors.surface,
+      backgroundColor: colors.surface,
       isScrollControlled: true,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(SDRadius.xl)),
       ),
       builder: (ctx) {
         return Padding(
           padding: EdgeInsets.only(
-            left: 24,
-            right: 24,
-            top: 24,
-            bottom: MediaQuery.of(ctx).viewInsets.bottom + 28,
+            left: SDSpacing.xl,
+            right: SDSpacing.xl,
+            top: SDSpacing.md,
+            bottom: MediaQuery.of(ctx).viewInsets.bottom + SDSpacing.xxl,
           ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFFF7900).withValues(alpha: 0.15),
-                      shape: BoxShape.circle,
-                    ),
-                    child: const Icon(Icons.phone_android_rounded, color: Color(0xFFFF7900), size: 24),
-                  ),
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text(
-                          'Mobile Money Guinée (GNF)',
-                          style: TextStyle(
-                            color: SDChatColors.textPrimary,
-                            fontSize: 17,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                        Text(
-                          'Orange Money • MTN MoMo Guinée (+224)',
-                          style: TextStyle(
-                            color: SDChatColors.textSecondary,
-                            fontSize: 12.5,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
+              const SDSheetHeader(
+                title: 'Mobile Money Guinée (GNF)',
+                subtitle: 'Orange Money • MTN MoMo Guinée (+224)',
+                icon: Icons.phone_android_rounded,
               ),
-              const SizedBox(height: 20),
-              Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: SDChatColors.canvas,
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: SDChatColors.borderSubtle),
-                ),
+              const SizedBox(height: SDSpacing.lg),
+              SDCard(
+                variant: SDCardVariant.elevated,
+                padding: const EdgeInsets.all(SDSpacing.lg),
+                borderRadius: SDRadius.md,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Text('Formule :', style: TextStyle(color: SDChatColors.textMuted, fontSize: 13)),
-                        Text(plan.title, style: const TextStyle(color: SDChatColors.textPrimary, fontWeight: FontWeight.bold, fontSize: 13)),
+                        Text('Formule :',
+                            style: TextStyle(color: colors.textMuted, fontSize: 13)),
+                        Flexible(
+                          child: Text(
+                            plan.title,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: colors.textPrimary,
+                              fontWeight: FontWeight.bold,
+                              fontSize: 13,
+                            ),
+                          ),
+                        ),
                       ],
                     ),
-                    const SizedBox(height: 8),
+                    const SizedBox(height: SDSpacing.sm),
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Text('Montant officiel :', style: TextStyle(color: SDChatColors.textMuted, fontSize: 13)),
+                        Text('Montant officiel :',
+                            style: TextStyle(color: colors.textMuted, fontSize: 13)),
                         Text(
                           '${plan.priceGNF} ${plan.period}',
-                          style: const TextStyle(color: SDChatColors.primary, fontWeight: FontWeight.bold, fontSize: 14),
+                          style: TextStyle(
+                            color: colors.accent,
+                            fontWeight: FontWeight.bold,
+                            fontSize: 14,
+                          ),
                         ),
                       ],
                     ),
                   ],
                 ),
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: SDSpacing.lg),
               Container(
-                padding: const EdgeInsets.all(14),
+                padding: const EdgeInsets.all(SDSpacing.md + 2),
                 decoration: BoxDecoration(
-                  color: SDChatColors.warning.withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: SDChatColors.warning.withValues(alpha: 0.3)),
+                  color: colors.warning.withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(SDRadius.md),
+                  border: Border.all(color: colors.warning.withValues(alpha: 0.3)),
                 ),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
-                  children: const [
-                    Icon(Icons.info_outline_rounded, color: SDChatColors.warning, size: 20),
-                    SizedBox(width: 10),
+                  children: [
+                    Icon(Icons.info_outline_rounded, color: colors.warning, size: 20),
+                    const SizedBox(width: SDSpacing.sm + 2),
                     Expanded(
                       child: Text(
                         'Les passerelles Orange Money et MTN MoMo Guinée sont en phase finale d\'homologation marchande avec les opérateurs télécoms de Conakry. Le paiement international sécurisé par carte Stripe est disponible immédiatement.',
-                        style: TextStyle(color: SDChatColors.textSecondary, fontSize: 12.5, height: 1.4),
+                        style: TextStyle(
+                          color: colors.textSecondary,
+                          fontSize: 12.5,
+                          height: 1.4,
+                        ),
                       ),
                     ),
                   ],
                 ),
               ),
-              const SizedBox(height: 22),
-              ElevatedButton(
+              const SizedBox(height: SDSpacing.xl),
+              SDButton(
+                label: 'Payer par Carte Bancaire (Stripe)',
+                icon: Icons.credit_card_rounded,
+                size: SDButtonSize.lg,
+                fullWidth: true,
                 onPressed: () {
                   Navigator.pop(ctx);
                   _handleStripeCheckout(plan);
                 },
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: SDChatColors.primary,
-                  foregroundColor: SDChatColors.background,
-                  padding: const EdgeInsets.symmetric(vertical: 15),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                ),
-                child: const Text(
-                  'Payer par Carte Bancaire (Stripe)',
-                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14.5),
-                ),
               ),
             ],
           ),
@@ -350,71 +349,125 @@ class _PremiumScreenState extends State<PremiumScreen> {
   }
 
   void _showPaymentPicker(SDPlanItem plan) {
+    final colors = context.sdColors;
     HapticFeedback.lightImpact();
     showModalBottomSheet(
       context: context,
-      backgroundColor: SDChatColors.surface,
+      backgroundColor: colors.surface,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(SDRadius.xl)),
       ),
       builder: (ctx) {
         return SafeArea(
           child: Padding(
-            padding: const EdgeInsets.all(22),
+            padding: const EdgeInsets.fromLTRB(
+              SDSpacing.xl,
+              SDSpacing.md,
+              SDSpacing.xl,
+              SDSpacing.xl,
+            ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text(
-                  'Choisir le mode de paiement',
-                  style: const TextStyle(
-                    color: SDChatColors.textPrimary,
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
-                  ),
+                SDSheetHeader(
+                  title: 'Choisir le mode de paiement',
+                  subtitle: '${plan.title} — ${plan.priceGNF} ${plan.period}',
+                  icon: Icons.payments_outlined,
                 ),
-                const SizedBox(height: 6),
-                Text(
-                  '${plan.title} — ${plan.priceGNF} ${plan.period}',
-                  style: const TextStyle(
-                    color: SDChatColors.primary,
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
+                const SizedBox(height: SDSpacing.lg),
+                SDCard(
+                  variant: SDCardVariant.elevated,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: SDSpacing.lg,
+                    vertical: SDSpacing.md + 2,
                   ),
-                ),
-                const SizedBox(height: 20),
-                ListTile(
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14),
-                    side: const BorderSide(color: SDChatColors.borderMedium),
-                  ),
-                  tileColor: SDChatColors.canvas,
-                  leading: const Icon(Icons.credit_card_rounded, color: SDChatColors.primary, size: 28),
-                  title: const Text('Carte Bancaire Internationale', style: TextStyle(color: SDChatColors.textPrimary, fontWeight: FontWeight.bold, fontSize: 14.5)),
-                  subtitle: const Text('Stripe Checkout • Visa, Mastercard, Apple Pay', style: TextStyle(color: SDChatColors.textMuted, fontSize: 12)),
-                  trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 16, color: SDChatColors.textSecondary),
+                  borderRadius: SDRadius.md,
+                  semanticLabel: 'Payer par Carte Bancaire Internationale avec Stripe',
                   onTap: () {
                     Navigator.pop(ctx);
                     _handleStripeCheckout(plan);
                   },
-                ),
-                const SizedBox(height: 12),
-                ListTile(
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14),
-                    side: const BorderSide(color: SDChatColors.borderSubtle),
+                  child: Row(
+                    children: [
+                      Icon(Icons.credit_card_rounded, color: colors.accent, size: 26),
+                      const SizedBox(width: SDSpacing.md + 2),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Carte Bancaire Internationale',
+                              style: TextStyle(
+                                color: colors.textPrimary,
+                                fontWeight: FontWeight.bold,
+                                fontSize: 14.5,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              'Stripe Checkout • Visa, Mastercard, Apple Pay',
+                              style: TextStyle(color: colors.textMuted, fontSize: 12),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Icon(
+                        Icons.arrow_forward_ios_rounded,
+                        size: 16,
+                        color: colors.textSecondary,
+                      ),
+                    ],
                   ),
-                  tileColor: SDChatColors.canvas,
-                  leading: const Icon(Icons.phone_iphone_rounded, color: Color(0xFFFF7900), size: 28),
-                  title: const Text('Mobile Money Guinée (GNF)', style: TextStyle(color: SDChatColors.textPrimary, fontWeight: FontWeight.bold, fontSize: 14.5)),
-                  subtitle: const Text('Orange Money • MTN MoMo (+224)', style: TextStyle(color: SDChatColors.textMuted, fontSize: 12)),
-                  trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 16, color: SDChatColors.textSecondary),
+                ),
+                const SizedBox(height: SDSpacing.md),
+                SDCard(
+                  variant: SDCardVariant.elevated,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: SDSpacing.lg,
+                    vertical: SDSpacing.md + 2,
+                  ),
+                  borderRadius: SDRadius.md,
+                  semanticLabel: 'Informations Mobile Money Guinée en GNF',
                   onTap: () {
                     Navigator.pop(ctx);
                     _showMobileMoneyModal(plan);
                   },
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.phone_iphone_rounded,
+                        color: Color(0xFFFF7900),
+                        size: 26,
+                      ),
+                      const SizedBox(width: SDSpacing.md + 2),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Mobile Money Guinée (GNF)',
+                              style: TextStyle(
+                                color: colors.textPrimary,
+                                fontWeight: FontWeight.bold,
+                                fontSize: 14.5,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              'Orange Money • MTN MoMo (+224)',
+                              style: TextStyle(color: colors.textMuted, fontSize: 12),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Icon(
+                        Icons.arrow_forward_ios_rounded,
+                        size: 16,
+                        color: colors.textSecondary,
+                      ),
+                    ],
+                  ),
                 ),
               ],
             ),
@@ -425,6 +478,7 @@ class _PremiumScreenState extends State<PremiumScreen> {
   }
 
   Future<void> _handlePortal() async {
+    final colors = context.sdColors;
     HapticFeedback.lightImpact();
     setState(() => _isActionLoading = true);
     try {
@@ -436,17 +490,23 @@ class _PremiumScreenState extends State<PremiumScreen> {
         final opened = await _billingService.launchExternalUrl(portalUrl);
         if (!opened && mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              backgroundColor: SDChatColors.surface,
-              content: Text('Impossible d\'ouvrir le Portail Client Stripe.'),
+            SnackBar(
+              backgroundColor: colors.surface,
+              content: Text(
+                'Impossible d\'ouvrir le Portail Client Stripe.',
+                style: TextStyle(color: colors.textPrimary),
+              ),
             ),
           );
         }
       } else if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            backgroundColor: SDChatColors.surface,
-            content: Text('Erreur lors de la génération du portail client.'),
+          SnackBar(
+            backgroundColor: colors.surface,
+            content: Text(
+              'Erreur lors de la génération du portail client.',
+              style: TextStyle(color: colors.textPrimary),
+            ),
           ),
         );
       }
@@ -454,8 +514,11 @@ class _PremiumScreenState extends State<PremiumScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            backgroundColor: SDChatColors.surface,
-            content: Text('Erreur: $e'),
+            backgroundColor: colors.surface,
+            content: Text(
+              'Erreur: $e',
+              style: TextStyle(color: colors.textPrimary),
+            ),
           ),
         );
       }
@@ -466,31 +529,40 @@ class _PremiumScreenState extends State<PremiumScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final colors = context.sdColors;
     final currentPlanId = (_quota?.plan ?? _subscription?.planId ?? 'free').toLowerCase();
     final isUserPaid = _quota?.isPaidPlan ?? _subscription?.isPremium ?? false;
     final selectedPlan = _kSDPlans[_selectedPlanIndex];
     final isCurrentSelected = (selectedPlan.id == currentPlanId);
 
     return Scaffold(
-      backgroundColor: SDChatColors.background,
+      backgroundColor: colors.background,
       appBar: AppBar(
-        backgroundColor: SDChatColors.canvas,
+        backgroundColor: colors.surface,
         elevation: 0,
         leading: IconButton(
-          icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 20, color: SDChatColors.textPrimary),
+          tooltip: 'Retour',
+          icon: Icon(
+            Icons.arrow_back_ios_new_rounded,
+            size: 20,
+            color: colors.textPrimary,
+          ),
           onPressed: () => Navigator.of(context).pop(),
         ),
         title: Row(
           mainAxisSize: MainAxisSize.min,
-          children: const [
-            Icon(Icons.workspace_premium_rounded, color: SDChatColors.primary, size: 22),
-            SizedBox(width: 8),
-            Text(
-              'SD CHAT AI Premium',
-              style: TextStyle(
-                color: SDChatColors.textPrimary,
-                fontSize: 17,
-                fontWeight: FontWeight.bold,
+          children: [
+            Icon(Icons.workspace_premium_rounded, color: colors.accent, size: 22),
+            const SizedBox(width: SDSpacing.sm),
+            Flexible(
+              child: Text(
+                'SD CHAT AI Premium',
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: colors.textPrimary,
+                  fontSize: 17,
+                  fontWeight: FontWeight.bold,
+                ),
               ),
             ),
           ],
@@ -498,115 +570,134 @@ class _PremiumScreenState extends State<PremiumScreen> {
         centerTitle: true,
       ),
       body: _isLoading
-          ? const Center(child: CircularProgressIndicator(color: SDChatColors.primary))
+          ? Center(child: CircularProgressIndicator(color: colors.accent))
           : RefreshIndicator(
-              color: SDChatColors.primary,
-              backgroundColor: SDChatColors.surface,
+              color: colors.accent,
+              backgroundColor: colors.surface,
               onRefresh: _loadData,
               child: SingleChildScrollView(
                 physics: const AlwaysScrollableScrollPhysics(),
-                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 20),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    if (_errorMessage != null)
-                      Container(
-                        padding: const EdgeInsets.all(12),
-                        margin: const EdgeInsets.only(bottom: 16),
-                        decoration: BoxDecoration(
-                          color: SDChatColors.error.withValues(alpha: 0.15),
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: SDChatColors.error.withValues(alpha: 0.3)),
-                        ),
-                        child: Text(
-                          _errorMessage!,
-                          style: const TextStyle(color: SDChatColors.error, fontSize: 13),
-                        ),
-                      ),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: SDSpacing.lg + 2,
+                  vertical: SDSpacing.xl,
+                ),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 820),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (_errorMessage != null)
+                          Container(
+                            padding: const EdgeInsets.all(SDSpacing.md),
+                            margin: const EdgeInsets.only(bottom: SDSpacing.lg),
+                            decoration: BoxDecoration(
+                              color: colors.error.withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(SDRadius.sm + 2),
+                              border: Border.all(
+                                color: colors.error.withValues(alpha: 0.35),
+                              ),
+                            ),
+                            child: Text(
+                              _errorMessage!,
+                              style: TextStyle(color: colors.error, fontSize: 13),
+                            ),
+                          ),
 
-                    // Carte d'état actuel de l'utilisateur
-                    _buildCurrentStatusCard(currentPlanId, isUserPaid),
-                    const SizedBox(height: 20),
+                        // Carte d'état actuel de l'utilisateur
+                        _buildCurrentStatusCard(colors, currentPlanId, isUserPaid),
+                        const SizedBox(height: SDSpacing.xl),
 
-                    // Sélecteur des 4 formules officielles SD
-                    _buildPlansTabBar(),
-                    const SizedBox(height: 16),
+                        // Sélecteur des 4 formules officielles SD
+                        _buildPlansTabBar(colors),
+                        const SizedBox(height: SDSpacing.lg),
 
-                    // Carte détaillée de la formule sélectionnée
-                    _buildSelectedPlanCard(selectedPlan, isCurrentSelected),
-                    const SizedBox(height: 20),
+                        // Carte détaillée de la formule sélectionnée
+                        _buildSelectedPlanCard(colors, selectedPlan, isCurrentSelected),
+                        const SizedBox(height: SDSpacing.xl),
 
-                    // Bouton d'action principal
-                    if (isCurrentSelected && isUserPaid) ...[
-                      _buildPortalButton(),
-                    ] else if (!isCurrentSelected && selectedPlan.id != 'free') ...[
-                      _buildUpgradeButton(selectedPlan),
-                    ] else if (isCurrentSelected && selectedPlan.id == 'free') ...[
-                      _buildDisabledCurrentButton('Vous utilisez actuellement SD FREE'),
-                    ],
+                        // Bouton d'action principal
+                        if (isCurrentSelected && isUserPaid) ...[
+                          SDButton(
+                            label: 'Gérer mon abonnement actif (Portail)',
+                            icon: Icons.manage_accounts_rounded,
+                            variant: SDButtonVariant.secondary,
+                            size: SDButtonSize.lg,
+                            fullWidth: true,
+                            isLoading: _isActionLoading,
+                            onPressed: _isActionLoading ? null : _handlePortal,
+                          ),
+                        ] else if (!isCurrentSelected && selectedPlan.id != 'free') ...[
+                          _buildUpgradeButton(colors, selectedPlan),
+                        ] else if (isCurrentSelected && selectedPlan.id == 'free') ...[
+                          _buildDisabledCurrentButton(
+                            colors,
+                            'Vous utilisez actuellement SD FREE',
+                          ),
+                        ],
 
-                    const SizedBox(height: 24),
+                        const SizedBox(height: SDSpacing.xxl),
 
-                    // Comparatif synthétique des 4 offres
-                    _buildComparisonMatrix(),
-                    const SizedBox(height: 24),
+                        // Comparatif synthétique des 4 offres
+                        _buildComparisonMatrix(colors),
+                        const SizedBox(height: SDSpacing.xxl),
 
-                    // Garanties de sécurité & souveraineté
-                    _buildSecurityBanner(),
-                  ],
+                        // Garanties de sécurité & souveraineté
+                        _buildSecurityBanner(colors),
+                      ],
+                    ),
+                  ),
                 ),
               ),
             ),
     );
   }
 
-  Widget _buildCurrentStatusCard(String currentPlanId, bool isPaid) {
+  Widget _buildCurrentStatusCard(
+    SDChatPaletteExtension colors,
+    String currentPlanId,
+    bool isPaid,
+  ) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final activeItem = _kSDPlans.firstWhere(
       (p) => p.id == currentPlanId,
       orElse: () => _kSDPlans[0],
     );
+    final tierAccent = activeItem.resolveAccent(colors, isDark);
 
     return Container(
-      padding: const EdgeInsets.all(18),
+      padding: const EdgeInsets.all(SDSpacing.lg + 2),
       decoration: BoxDecoration(
-        color: SDChatColors.surface,
-        borderRadius: BorderRadius.circular(18),
+        color: colors.surface,
+        borderRadius: BorderRadius.circular(SDRadius.lg + 2),
         border: Border.all(
-          color: isPaid ? activeItem.accentColor.withValues(alpha: 0.6) : SDChatColors.borderSubtle,
+          color: isPaid ? tierAccent.withValues(alpha: 0.6) : colors.border,
           width: 1.2,
         ),
-        boxShadow: [
-          if (isPaid)
-            BoxShadow(
-              color: activeItem.accentColor.withValues(alpha: 0.1),
-              blurRadius: 18,
-              offset: const Offset(0, 4),
-            ),
-        ],
       ),
       child: Row(
         children: [
           Container(
-            padding: const EdgeInsets.all(12),
+            padding: const EdgeInsets.all(SDSpacing.md),
             decoration: BoxDecoration(
-              color: activeItem.accentColor.withValues(alpha: 0.15),
+              color: tierAccent.withValues(alpha: 0.14),
               shape: BoxShape.circle,
             ),
             child: Icon(
               isPaid ? Icons.workspace_premium_rounded : Icons.bolt_rounded,
-              color: activeItem.accentColor,
+              color: tierAccent,
               size: 26,
             ),
           ),
-          const SizedBox(width: 14),
+          const SizedBox(width: SDSpacing.md + 2),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
                   isPaid ? 'Abonnement Actif' : 'Formule par Défaut',
-                  style: const TextStyle(
-                    color: SDChatColors.textMuted,
+                  style: TextStyle(
+                    color: colors.textMuted,
                     fontSize: 11.5,
                     fontWeight: FontWeight.w500,
                   ),
@@ -614,8 +705,8 @@ class _PremiumScreenState extends State<PremiumScreen> {
                 const SizedBox(height: 2),
                 Text(
                   activeItem.title,
-                  style: const TextStyle(
-                    color: SDChatColors.textPrimary,
+                  style: TextStyle(
+                    color: colors.textPrimary,
                     fontSize: 16.5,
                     fontWeight: FontWeight.bold,
                   ),
@@ -624,23 +715,27 @@ class _PremiumScreenState extends State<PremiumScreen> {
                   const SizedBox(height: 3),
                   Text(
                     'Renouvellement : ${DateFormat('dd MMMM yyyy', 'fr_FR').format(_subscription!.currentPeriodEnd!)}',
-                    style: const TextStyle(color: SDChatColors.textSecondary, fontSize: 11.5),
+                    style: TextStyle(color: colors.textSecondary, fontSize: 11.5),
                   ),
                 ],
               ],
             ),
           ),
+          const SizedBox(width: SDSpacing.sm),
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+            padding: const EdgeInsets.symmetric(
+              horizontal: SDSpacing.md - 2,
+              vertical: 5,
+            ),
             decoration: BoxDecoration(
-              color: activeItem.accentColor.withValues(alpha: 0.15),
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: activeItem.accentColor.withValues(alpha: 0.4)),
+              color: tierAccent.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(SDRadius.md),
+              border: Border.all(color: tierAccent.withValues(alpha: 0.4)),
             ),
             child: Text(
               activeItem.priceGNF,
               style: TextStyle(
-                color: activeItem.accentColor,
+                color: tierAccent,
                 fontSize: 11,
                 fontWeight: FontWeight.bold,
               ),
@@ -651,51 +746,66 @@ class _PremiumScreenState extends State<PremiumScreen> {
     );
   }
 
-  Widget _buildPlansTabBar() {
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      physics: const BouncingScrollPhysics(),
-      child: Row(
-        children: List.generate(_kSDPlans.length, (index) {
+  Widget _buildPlansTabBar(SDChatPaletteExtension colors) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final reduceMotion = context.sdReduceMotion;
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final isWide = constraints.maxWidth >= SDBreakpoints.tablet;
+        final chips = List.generate(_kSDPlans.length, (index) {
           final plan = _kSDPlans[index];
           final isSelected = index == _selectedPlanIndex;
+          final tierAccent = plan.resolveAccent(colors, isDark);
 
-          return Padding(
-            padding: EdgeInsets.only(right: index < _kSDPlans.length - 1 ? 8 : 0),
+          final chip = Semantics(
+            button: true,
+            selected: isSelected,
+            label: 'Sélectionner l\'offre ${plan.title} à ${plan.priceGNF}',
             child: InkWell(
               onTap: () {
                 HapticFeedback.selectionClick();
                 setState(() => _selectedPlanIndex = index);
               },
-              borderRadius: BorderRadius.circular(14),
+              borderRadius: BorderRadius.circular(SDRadius.md),
               child: AnimatedContainer(
-                duration: const Duration(milliseconds: 180),
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                duration: reduceMotion ? Duration.zero : SDMotion.fast,
+                curve: SDMotion.curve,
+                constraints: const BoxConstraints(minHeight: 44),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: SDSpacing.md + 2,
+                  vertical: SDSpacing.sm + 2,
+                ),
                 decoration: BoxDecoration(
-                  color: isSelected ? plan.accentColor.withValues(alpha: 0.16) : SDChatColors.surface,
-                  borderRadius: BorderRadius.circular(14),
+                  color: isSelected ? tierAccent.withValues(alpha: 0.16) : colors.surface,
+                  borderRadius: BorderRadius.circular(SDRadius.md),
                   border: Border.all(
-                    color: isSelected ? plan.accentColor : SDChatColors.borderSubtle,
+                    color: isSelected ? tierAccent : colors.border,
                     width: isSelected ? 1.4 : 1.0,
                   ),
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     if (plan.badge != null && isSelected) ...[
                       Container(
                         width: 6,
                         height: 6,
                         margin: const EdgeInsets.only(right: 6),
-                        decoration: BoxDecoration(color: plan.accentColor, shape: BoxShape.circle),
+                        decoration: BoxDecoration(color: tierAccent, shape: BoxShape.circle),
                       ),
                     ],
-                    Text(
-                      plan.title.replaceFirst('SD ', ''),
-                      style: TextStyle(
-                        color: isSelected ? plan.accentColor : SDChatColors.textSecondary,
-                        fontSize: 12.5,
-                        fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+                    Flexible(
+                      child: Text(
+                        plan.title.replaceFirst('SD ', ''),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: isSelected ? tierAccent : colors.textSecondary,
+                          fontSize: 12.5,
+                          fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+                        ),
                       ),
                     ),
                   ],
@@ -703,25 +813,53 @@ class _PremiumScreenState extends State<PremiumScreen> {
               ),
             ),
           );
-        }),
-      ),
+
+          if (isWide) {
+            return Expanded(
+              child: Padding(
+                padding: EdgeInsets.only(
+                  right: index < _kSDPlans.length - 1 ? SDSpacing.sm : 0,
+                ),
+                child: chip,
+              ),
+            );
+          }
+
+          return Padding(
+            padding: EdgeInsets.only(
+              right: index < _kSDPlans.length - 1 ? SDSpacing.sm : 0,
+            ),
+            child: chip,
+          );
+        });
+
+        if (isWide) {
+          return Row(children: chips);
+        }
+
+        return SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          physics: const BouncingScrollPhysics(),
+          child: Row(children: chips),
+        );
+      },
     );
   }
 
-  Widget _buildSelectedPlanCard(SDPlanItem plan, bool isCurrent) {
+  Widget _buildSelectedPlanCard(
+    SDChatPaletteExtension colors,
+    SDPlanItem plan,
+    bool isCurrent,
+  ) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final tierAccent = plan.resolveAccent(colors, isDark);
+
     return Container(
-      padding: const EdgeInsets.all(22),
+      padding: const EdgeInsets.all(SDSpacing.xl - 2),
       decoration: BoxDecoration(
-        color: SDChatColors.surface,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: plan.accentColor.withValues(alpha: 0.5), width: 1.3),
-        boxShadow: [
-          BoxShadow(
-            color: plan.accentColor.withValues(alpha: 0.08),
-            blurRadius: 24,
-            offset: const Offset(0, 6),
-          ),
-        ],
+        color: colors.surface,
+        borderRadius: BorderRadius.circular(SDRadius.lg + 4),
+        border: Border.all(color: tierAccent.withValues(alpha: 0.55), width: 1.3),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -729,38 +867,49 @@ class _PremiumScreenState extends State<PremiumScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                plan.title,
-                style: const TextStyle(
-                  color: SDChatColors.textPrimary,
-                  fontSize: 18,
-                  fontWeight: FontWeight.bold,
+              Expanded(
+                child: Text(
+                  plan.title,
+                  style: TextStyle(
+                    color: colors.textPrimary,
+                    fontSize: 18,
+                    fontWeight: FontWeight.bold,
+                  ),
                 ),
               ),
-              if (plan.badge != null)
+              if (plan.badge != null) ...[
+                const SizedBox(width: SDSpacing.sm),
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: SDSpacing.sm,
+                    vertical: SDSpacing.xs,
+                  ),
                   decoration: BoxDecoration(
-                    color: plan.accentColor.withValues(alpha: 0.2),
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: plan.accentColor.withValues(alpha: 0.4)),
+                    color: tierAccent.withValues(alpha: 0.18),
+                    borderRadius: BorderRadius.circular(SDRadius.sm),
+                    border: Border.all(color: tierAccent.withValues(alpha: 0.4)),
                   ),
                   child: Text(
                     plan.badge!,
-                    style: TextStyle(color: plan.accentColor, fontSize: 10, fontWeight: FontWeight.bold),
+                    style: TextStyle(
+                      color: tierAccent,
+                      fontSize: 10,
+                      fontWeight: FontWeight.bold,
+                    ),
                   ),
                 ),
+              ],
             ],
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: SDSpacing.md + 2),
           Row(
             crossAxisAlignment: CrossAxisAlignment.baseline,
             textBaseline: TextBaseline.alphabetic,
             children: [
               Text(
                 plan.priceGNF,
-                style: const TextStyle(
-                  color: SDChatColors.textPrimary,
+                style: TextStyle(
+                  color: colors.textPrimary,
                   fontSize: 30,
                   fontWeight: FontWeight.bold,
                   letterSpacing: -0.5,
@@ -769,37 +918,41 @@ class _PremiumScreenState extends State<PremiumScreen> {
               const SizedBox(width: 6),
               Text(
                 plan.period,
-                style: const TextStyle(
-                  color: SDChatColors.textMuted,
+                style: TextStyle(
+                  color: colors.textMuted,
                   fontSize: 14,
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 18),
-          const Divider(color: SDChatColors.borderSubtle, height: 1),
-          const SizedBox(height: 16),
-          ...plan.features.map((f) => _buildFeatureRow(f, plan.accentColor)),
+          const SizedBox(height: SDSpacing.lg + 2),
+          Divider(color: colors.border, height: 1),
+          const SizedBox(height: SDSpacing.lg),
+          ...plan.features.map((f) => _buildFeatureRow(colors, f, tierAccent)),
         ],
       ),
     );
   }
 
-  Widget _buildFeatureRow(String label, Color checkColor) {
+  Widget _buildFeatureRow(
+    SDChatPaletteExtension colors,
+    String label,
+    Color checkColor,
+  ) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 5.5),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Icon(Icons.check_circle_rounded, size: 18, color: checkColor),
-          const SizedBox(width: 10),
+          const SizedBox(width: SDSpacing.sm + 2),
           Expanded(
             child: Text(
               label,
-              style: const TextStyle(
-                color: SDChatColors.textSecondary,
+              style: TextStyle(
+                color: colors.textSecondary,
                 fontSize: 13,
-                height: 1.3,
+                height: 1.35,
               ),
             ),
           ),
@@ -808,116 +961,82 @@ class _PremiumScreenState extends State<PremiumScreen> {
     );
   }
 
-  Widget _buildUpgradeButton(SDPlanItem plan) {
-    return ElevatedButton(
+  Widget _buildUpgradeButton(SDChatPaletteExtension colors, SDPlanItem plan) {
+    return SDButton(
+      label: 'Passer à ${plan.title} (${plan.priceGNF})',
+      icon: Icons.flash_on_rounded,
+      size: SDButtonSize.lg,
+      fullWidth: true,
+      isLoading: _isActionLoading,
       onPressed: _isActionLoading ? null : () => _showPaymentPicker(plan),
-      style: ElevatedButton.styleFrom(
-        backgroundColor: plan.accentColor,
-        foregroundColor: SDChatColors.background,
-        padding: const EdgeInsets.symmetric(vertical: 16),
-        elevation: 0,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-      ),
-      child: _isActionLoading
-          ? const SizedBox(
-              height: 20,
-              width: 20,
-              child: CircularProgressIndicator(strokeWidth: 2.2, color: SDChatColors.background),
-            )
-          : Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                const Icon(Icons.flash_on_rounded, size: 19),
-                const SizedBox(width: 8),
-                Text(
-                  'Passer à ${plan.title} (${plan.priceGNF})',
-                  style: const TextStyle(
-                    fontSize: 14.5,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-              ],
-            ),
     );
   }
 
-  Widget _buildDisabledCurrentButton(String label) {
+  Widget _buildDisabledCurrentButton(
+    SDChatPaletteExtension colors,
+    String label,
+  ) {
     return Container(
-      padding: const EdgeInsets.symmetric(vertical: 15),
+      constraints: const BoxConstraints(minHeight: 48),
+      padding: const EdgeInsets.symmetric(
+        vertical: SDSpacing.md + 2,
+        horizontal: SDSpacing.lg,
+      ),
       decoration: BoxDecoration(
-        color: SDChatColors.surfaceHighlight,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: SDChatColors.borderSubtle),
+        color: colors.surfaceHighlight,
+        borderRadius: BorderRadius.circular(SDRadius.md),
+        border: Border.all(color: colors.border),
       ),
       alignment: Alignment.center,
       child: Text(
         label,
-        style: const TextStyle(color: SDChatColors.textMuted, fontSize: 13.5, fontWeight: FontWeight.w600),
+        style: TextStyle(
+          color: colors.textMuted,
+          fontSize: 13.5,
+          fontWeight: FontWeight.w600,
+        ),
       ),
     );
   }
 
-  Widget _buildPortalButton() {
-    return OutlinedButton(
-      onPressed: _isActionLoading ? null : _handlePortal,
-      style: OutlinedButton.styleFrom(
-        foregroundColor: SDChatColors.textPrimary,
-        side: const BorderSide(color: SDChatColors.borderHighlight),
-        padding: const EdgeInsets.symmetric(vertical: 15),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-      ),
-      child: _isActionLoading
-          ? const SizedBox(
-              height: 20,
-              width: 20,
-              child: CircularProgressIndicator(strokeWidth: 2.2, color: SDChatColors.primary),
-            )
-          : Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: const [
-                Icon(Icons.manage_accounts_rounded, size: 18, color: SDChatColors.primary),
-                SizedBox(width: 8),
-                Text(
-                  'Gérer mon abonnement actif (Portail)',
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ],
-            ),
-    );
-  }
-
-  Widget _buildComparisonMatrix() {
-    return Container(
-      padding: const EdgeInsets.all(18),
-      decoration: BoxDecoration(
-        color: SDChatColors.surface,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: SDChatColors.borderSubtle),
-      ),
+  Widget _buildComparisonMatrix(SDChatPaletteExtension colors) {
+    return SDCard(
+      padding: const EdgeInsets.all(SDSpacing.lg + 2),
+      borderRadius: SDRadius.lg + 2,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
+          Text(
             'Grille Officielle des 4 Plans SD',
-            style: TextStyle(color: SDChatColors.textPrimary, fontSize: 15, fontWeight: FontWeight.bold),
+            style: TextStyle(
+              color: colors.textPrimary,
+              fontSize: 15,
+              fontWeight: FontWeight.bold,
+            ),
           ),
-          const SizedBox(height: 14),
-          _buildMatrixRow('SD FREE', '0 GNF', '5 req/j', 'Modèle auto'),
-          const Divider(color: SDChatColors.borderSubtle, height: 16),
-          _buildMatrixRow('SD PREMIUM', '10 000 GNF', '10 req/j', 'Mémoire active'),
-          const Divider(color: SDChatColors.borderSubtle, height: 16),
-          _buildMatrixRow('SD VIP', '50 000 GNF', '25 req/j', 'Choix du modèle débloqué'),
-          const Divider(color: SDChatColors.borderSubtle, height: 16),
-          _buildMatrixRow('SD BLACK ULTRA', '250 000 GNF', 'Fair Use Max', 'Modèles Phares VIP'),
+          const SizedBox(height: SDSpacing.md + 2),
+          _buildMatrixRow(colors, 'SD FREE', '0 GNF', '5 req/j', 'Modèle auto'),
+          Divider(color: colors.border, height: SDSpacing.lg),
+          _buildMatrixRow(
+              colors, 'SD PREMIUM', '10 000 GNF', '10 req/j', 'Mémoire active'),
+          Divider(color: colors.border, height: SDSpacing.lg),
+          _buildMatrixRow(colors, 'SD VIP', '50 000 GNF', '25 req/j',
+              'Choix du modèle débloqué'),
+          Divider(color: colors.border, height: SDSpacing.lg),
+          _buildMatrixRow(colors, 'SD BLACK ULTRA', '250 000 GNF', 'Fair Use Max',
+              'Modèles Phares VIP'),
         ],
       ),
     );
   }
 
-  Widget _buildMatrixRow(String plan, String price, String quota, String advantage) {
+  Widget _buildMatrixRow(
+    SDChatPaletteExtension colors,
+    String plan,
+    String price,
+    String quota,
+    String advantage,
+  ) {
     return Row(
       children: [
         Expanded(
@@ -925,41 +1044,58 @@ class _PremiumScreenState extends State<PremiumScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(plan, style: const TextStyle(color: SDChatColors.textPrimary, fontSize: 13, fontWeight: FontWeight.w700)),
-              Text(price, style: const TextStyle(color: SDChatColors.primary, fontSize: 11.5)),
+              Text(
+                plan,
+                style: TextStyle(
+                  color: colors.textPrimary,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              Text(
+                price,
+                style: TextStyle(color: colors.accent, fontSize: 11.5),
+              ),
             ],
           ),
         ),
         Expanded(
           flex: 3,
-          child: Text(quota, style: const TextStyle(color: SDChatColors.textSecondary, fontSize: 12)),
+          child: Text(
+            quota,
+            style: TextStyle(color: colors.textSecondary, fontSize: 12),
+          ),
         ),
         Expanded(
           flex: 4,
-          child: Text(advantage, style: const TextStyle(color: SDChatColors.textMuted, fontSize: 11.5), textAlign: TextAlign.right),
+          child: Text(
+            advantage,
+            style: TextStyle(color: colors.textMuted, fontSize: 11.5),
+            textAlign: TextAlign.right,
+          ),
         ),
       ],
     );
   }
 
-  Widget _buildSecurityBanner() {
+  Widget _buildSecurityBanner(SDChatPaletteExtension colors) {
     return Container(
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.all(SDSpacing.md + 2),
       decoration: BoxDecoration(
-        color: SDChatColors.canvas,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: SDChatColors.borderSubtle),
+        color: colors.surfaceSecondary,
+        borderRadius: BorderRadius.circular(SDRadius.md),
+        border: Border.all(color: colors.border),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
-        children: const [
-          Icon(Icons.shield_outlined, size: 18, color: SDChatColors.textMuted),
-          SizedBox(width: 10),
+        children: [
+          Icon(Icons.shield_outlined, size: 18, color: colors.textMuted),
+          const SizedBox(width: SDSpacing.sm + 2),
           Expanded(
             child: Text(
               'Paiements sécurisés par Stripe et Mobile Money Guinée. Aucune donnée bancaire n\'est stockée par nos serveurs. Conforme aux normes SD de protection de la vie privée.',
               style: TextStyle(
-                color: SDChatColors.textMuted,
+                color: colors.textMuted,
                 fontSize: 11.5,
                 height: 1.4,
               ),

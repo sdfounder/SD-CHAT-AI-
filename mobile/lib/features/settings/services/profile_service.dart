@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -11,8 +12,13 @@ class ProfileService {
   factory ProfileService() => instance;
   ProfileService._internal();
 
+  static const Duration requestTimeout = Duration(seconds: 10);
+
   final ImagePicker _picker = ImagePicker();
   final SdApiHttpClient _apiClient = SdApiHttpClient();
+
+  String? _lastError;
+  String? get lastError => _lastError;
 
   bool _hasActiveSession() {
     final auth = AuthService();
@@ -20,22 +26,38 @@ class ProfileService {
     return auth.isWebCookieSession || (token != null && token.isNotEmpty);
   }
 
-  Future<Map<String, dynamic>?> fetchProfile() async {
-    if (!_hasActiveSession()) return null;
+  Future<Map<String, dynamic>?> fetchProfile({
+    SdApiHttpClient? apiClient,
+    bool? hasActiveSessionOverride,
+  }) async {
+    _lastError = null;
+    final hasSession = hasActiveSessionOverride ?? _hasActiveSession();
+    if (!hasSession) {
+      _lastError = 'Session utilisateur inactive.';
+      return null;
+    }
 
     try {
-      final response = await _apiClient.get(
+      final client = apiClient ?? _apiClient;
+      final response = await client.get(
         Uri.parse('${AppConfig.apiBaseUrl}/v1/profile'),
+        timeout: requestTimeout,
       );
 
       if (response.statusCode == 200) {
         return jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
       } else {
         debugPrint('Fetch profile failed: ${response.statusCode} - ${response.body}');
+        _lastError = 'Impossible de charger le profil (HTTP ${response.statusCode}).';
         return null;
       }
+    } on TimeoutException {
+      debugPrint('Error fetchProfile: timeout');
+      _lastError = 'Délai d\'attente dépassé lors du chargement du profil.';
+      return null;
     } catch (e) {
       debugPrint('Error fetchProfile: $e');
+      _lastError = 'Erreur réseau lors du chargement du profil.';
       return null;
     }
   }
