@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:ui';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -524,13 +525,11 @@ class _ChatInputBarState extends State<ChatInputBar> with SingleTickerProviderSt
     final bool canSend = (_hasText || hasPendingAttachments) &&
         !_pendingAttachments.any((a) => a.isUploading);
 
+    final isDark = context.isDarkMode;
+    final bottomPadding = MediaQuery.paddingOf(context).bottom;
+
     return Container(
-      decoration: BoxDecoration(
-        color: colors.background,
-        border: Border(
-          top: BorderSide(color: colors.border, width: 0.8),
-        ),
-      ),
+      color: Colors.transparent,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -540,7 +539,7 @@ class _ChatInputBarState extends State<ChatInputBar> with SingleTickerProviderSt
               padding: const EdgeInsets.symmetric(horizontal: SDSpacing.lg, vertical: SDSpacing.sm),
               margin: const EdgeInsets.fromLTRB(SDSpacing.md + 2, SDSpacing.sm, SDSpacing.md + 2, 0),
               decoration: BoxDecoration(
-                color: colors.surfaceHighlight,
+                color: colors.surfaceHighlight.withValues(alpha: isDark ? 0.90 : 0.95),
                 borderRadius: BorderRadius.circular(SDRadius.md),
                 border: Border.all(
                   color: colors.accent.withValues(alpha: 0.6),
@@ -612,29 +611,55 @@ class _ChatInputBarState extends State<ChatInputBar> with SingleTickerProviderSt
               ),
             ),
 
-          // Barre d'entrée principale
+          // SD Floating Glass Dock
           Padding(
             padding: EdgeInsets.only(
-              left: SDSpacing.md + 2,
-              right: SDSpacing.md + 2,
+              left: SDSpacing.md,
+              right: SDSpacing.md,
               top: isListening ? 6 : SDSpacing.sm,
-              bottom: MediaQuery.of(context).padding.bottom + SDSpacing.md - 2,
+              bottom: bottomPadding + SDSpacing.sm,
             ),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: SDSpacing.sm, vertical: SDSpacing.xs),
-              decoration: BoxDecoration(
-                color: colors.surfaceSecondary,
-                borderRadius: BorderRadius.circular(26),
-                border: Border.all(
-                  color: isListening
-                      ? colors.accent
-                      : canSend
-                          ? colors.accent.withValues(alpha: 0.5)
-                          : colors.borderMedium,
-                  width: isListening ? 1.2 : 0.8,
+            child: RepaintBoundary(
+              child: Container(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(28),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: isDark ? 0.38 : 0.10),
+                      blurRadius: 20,
+                      offset: const Offset(0, 6),
+                    ),
+                  ],
                 ),
-              ),
-              child: Row(
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(28),
+                  child: BackdropFilter(
+                    filter: ImageFilter.blur(
+                      sigmaX: reduceMotion ? 0 : 12,
+                      sigmaY: reduceMotion ? 0 : 12,
+                    ),
+                    child: AnimatedContainer(
+                      duration: reduceMotion ? Duration.zero : SDMotion.fast,
+                      curve: SDMotion.curve,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: SDSpacing.sm,
+                        vertical: SDSpacing.xs,
+                      ),
+                      decoration: BoxDecoration(
+                        color: colors.surface.withValues(alpha: isDark ? 0.72 : 0.84),
+                        borderRadius: BorderRadius.circular(28),
+                        border: Border.all(
+                          color: isListening
+                              ? colors.accent
+                              : canSend
+                                  ? colors.accent.withValues(alpha: 0.55)
+                                  : colors.borderMedium.withValues(
+                                      alpha: isDark ? 0.55 : 0.75,
+                                    ),
+                          width: isListening ? 1.2 : 0.9,
+                        ),
+                      ),
+                      child: Row(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
                   // Bouton pièce jointe 📎
@@ -787,6 +812,10 @@ class _ChatInputBarState extends State<ChatInputBar> with SingleTickerProviderSt
                           ),
                   ),
                 ],
+                      ),
+                    ),
+                  ),
+                ),
               ),
             ),
           ),

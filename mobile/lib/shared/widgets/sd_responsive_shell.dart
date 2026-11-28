@@ -13,6 +13,7 @@ class SDResponsiveShell extends StatefulWidget {
   final double maxContentWidth;
   final double sidebarWidth;
   final bool initialSidebarOpen;
+  final bool floatingBottomBar;
 
   const SDResponsiveShell({
     super.key,
@@ -24,6 +25,7 @@ class SDResponsiveShell extends StatefulWidget {
     this.maxContentWidth = SDBreakpoints.contentMaxWidth,
     this.sidebarWidth = SDBreakpoints.sidebarWidth,
     this.initialSidebarOpen = true,
+    this.floatingBottomBar = false,
   });
 
   @override
@@ -77,12 +79,24 @@ class _SDResponsiveShellState extends State<SDResponsiveShell> {
               title: widget.title,
               actions: widget.actions,
             ),
-            body: Column(
-              children: [
-                Expanded(child: _buildCenteredArea(widget.body)),
-                if (widget.bottomBar != null) _buildCenteredArea(widget.bottomBar!),
-              ],
-            ),
+            body: widget.floatingBottomBar && widget.bottomBar != null
+                ? Stack(
+                    children: [
+                      Positioned.fill(child: _buildCenteredArea(widget.body)),
+                      Positioned(
+                        left: 0,
+                        right: 0,
+                        bottom: 0,
+                        child: _buildCenteredArea(widget.bottomBar!),
+                      ),
+                    ],
+                  )
+                : Column(
+                    children: [
+                      Expanded(child: _buildCenteredArea(widget.body)),
+                      if (widget.bottomBar != null) _buildCenteredArea(widget.bottomBar!),
+                    ],
+                  ),
           );
         }
 

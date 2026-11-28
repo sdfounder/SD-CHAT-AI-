@@ -720,6 +720,7 @@ class _ChatScreenState extends State<ChatScreen> {
     final title = _currentConversation?.title ?? 'SD CHAT AI';
 
     return SDResponsiveShell(
+      floatingBottomBar: true,
       title: Row(
         children: [
           const SDChatLogo(size: 26),
@@ -980,7 +981,12 @@ class _ChatScreenState extends State<ChatScreen> {
                   physics: const AlwaysScrollableScrollPhysics(
                     parent: BouncingScrollPhysics(),
                   ),
-                  padding: const EdgeInsets.only(top: SDSpacing.sm, bottom: SDSpacing.lg),
+                  padding: EdgeInsets.only(
+                    top: SDSpacing.sm,
+                    bottom: MediaQuery.sizeOf(context).width < SDBreakpoints.tablet
+                        ? MediaQuery.paddingOf(context).bottom + 104.0
+                        : SDSpacing.lg,
+                  ),
                   itemCount: _messages.length + (_lastErrorMessage != null ? 1 : 0),
                   itemBuilder: (context, index) {
                     if (index == _messages.length && _lastErrorMessage != null) {

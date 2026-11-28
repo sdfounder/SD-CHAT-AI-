@@ -37,9 +37,19 @@ class _EmptyChatHeroState extends State<EmptyChatHero> with SingleTickerProvider
     final colors = context.sdColors;
     final reduceMotion = context.sdReduceMotion;
 
+    final isMobile = MediaQuery.sizeOf(context).width < SDBreakpoints.tablet;
+    final bottomPadding = isMobile
+        ? MediaQuery.paddingOf(context).bottom + 104.0
+        : SDSpacing.xl + 4;
+
     return Center(
       child: SingleChildScrollView(
-        padding: const EdgeInsets.symmetric(horizontal: SDSpacing.xl, vertical: SDSpacing.xl + 4),
+        padding: EdgeInsets.fromLTRB(
+          SDSpacing.xl,
+          SDSpacing.xl + 4,
+          SDSpacing.xl,
+          bottomPadding,
+        ),
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 640),
           child: Column(
