@@ -176,7 +176,7 @@ class LiveVoiceWebSocketService {
       );
       _channel = channel;
 
-      await channel.ready.timeout(const Duration(seconds: 15));
+      await channel.ready.timeout(const Duration(seconds: 45));
 
       if (_disposed || _manualClose) {
         await channel.sink.close(ws_status.normalClosure);
