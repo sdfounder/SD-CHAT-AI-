@@ -154,6 +154,7 @@ class AdminService:
         effective_name = full_name.strip() if full_name and full_name.strip() else "Super Admin"
 
         with db_manager.connect() as conn:
+            conn.run("SELECT pg_advisory_xact_lock(9331429)")
             # 1. Vérifier si un administrateur officiel existe déjà dans admin_credentials
             existing = conn.run("SELECT COUNT(*) FROM public.admin_credentials")
             if existing and existing[0][0] > 0:
@@ -207,7 +208,18 @@ class AdminService:
                 password=password,
             )
 
-        # Invalider le cache profil
+            # 6. Journal d'audit atomique dans la même transaction
+            AdminService.log_audit(
+                admin_id=str(effective_uid),
+                action="FIRST_ADMIN_REGISTERED",
+                target_type="auth",
+                target_id=str(effective_uid),
+                details={"email": clean_email, "full_name": effective_name, "role": "admin"},
+                ip_address=ip_address,
+                conn=conn,
+            )
+
+        # Invalider le cache profil (uniquement après COMMIT réussi)
         invalidate_user_profile_cache(str(effective_uid))
 
         # Tenter la synchronisation Supabase Auth si possible
@@ -230,18 +242,8 @@ class AdminService:
         except Exception:
             pass
 
-        # Générer le token JWT admin
+        # Générer le token JWT admin (uniquement après confirmation transactionnelle)
         token = create_admin_access_token(str(effective_uid), clean_email)
-
-        # Journal d'audit
-        AdminService.log_audit(
-            admin_id=str(effective_uid),
-            action="FIRST_ADMIN_REGISTERED",
-            target_type="auth",
-            target_id=str(effective_uid),
-            details={"email": clean_email, "full_name": effective_name, "role": "admin"},
-            ip_address=ip_address,
-        )
 
         return {
             "access_token": token,
@@ -255,8 +257,71 @@ class AdminService:
         }
 
     @staticmethod
+    def _audit_admin_login(
+        admin_id: str,
+        auth_method: str,
+        role: str,
+        email: str,
+        ip_address: Optional[str] = None,
+    ) -> None:
+        """Tente de tracer ADMIN_LOGIN ; en cas d'échec sans mutation, maintient l'accès et émet logger.critical."""
+        try:
+            with db_manager.connect() as audit_conn:
+                AdminService.log_audit(
+                    admin_id=str(admin_id),
+                    action="ADMIN_LOGIN",
+                    target_type="auth",
+                    target_id=str(admin_id),
+                    details={
+                        "auth_method": auth_method,
+                        "role": role,
+                        "outcome": "success",
+                        "email": email,
+                    },
+                    ip_address=ip_address,
+                    conn=audit_conn,
+                )
+        except Exception as audit_err:
+            logger.critical(
+                "ALERTE CRITIQUE AUDIT: échec journalisation ADMIN_LOGIN pour admin_id=%s method=%s (%s)",
+                admin_id,
+                auth_method,
+                type(audit_err).__name__,
+            )
+
+    @staticmethod
+    def _log_auth_refusal(error_type: str, message: str) -> None:
+        """Journalise un refus d'authentification sans jamais masquer l'erreur d'authentification initiale."""
+        try:
+            AdminService.log_system_error(
+                source="admin_auth",
+                error_type=error_type,
+                message=message,
+            )
+        except Exception as log_err:
+            logger.warning("Échec journalisation refus auth (%s): %s", error_type, type(log_err).__name__)
+
+    @staticmethod
+    def _is_supabase_auth_credential_error(err: Exception) -> bool:
+        """Distingue un rejet d'identifiants Supabase (4xx) d'une panne du fournisseur."""
+        status_code = getattr(err, "status", None) or getattr(err, "status_code", None)
+        if isinstance(status_code, int) and 400 <= status_code < 500:
+            return True
+        msg = str(err).lower()
+        return any(
+            tok in msg
+            for tok in (
+                "invalid login credentials",
+                "invalid_grant",
+                "invalid email or password",
+                "email not confirmed",
+                "user not found",
+            )
+        )
+
+    @staticmethod
     def authenticate_admin(email: str, password: str, ip_address: Optional[str] = None) -> Dict[str, Any]:
-        """Authentifie un administrateur et génère un jeton JWT avec le rôle 'admin'."""
+        """Authentifie un administrateur et génère un jeton JWT avec le rôle effectif."""
         clean_email = email.strip().lower()
 
         # 1. Vérification sécurisée dans public.admin_credentials (bcrypt pgcrypto)
@@ -277,28 +342,31 @@ class AdminService:
         if rows:
             admin_id, admin_email, full_name, role, is_suspended, is_match = rows[0]
             if is_suspended:
+                AdminService._log_auth_refusal(
+                    "ACCOUNT_SUSPENDED",
+                    f"Tentative connexion admin refusée (compte suspendu) pour {clean_email}",
+                )
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail="Ce compte administrateur a été suspendu."
                 )
             if not is_match:
-                AdminService.log_system_error(
-                    source="admin_auth",
-                    error_type="LOGIN_FAILED",
-                    message=f"Échec authentification admin pour {clean_email} (mot de passe invalide)",
+                AdminService._log_auth_refusal(
+                    "LOGIN_FAILED",
+                    f"Échec authentification admin pour {clean_email} (mot de passe invalide)",
                 )
                 raise HTTPException(
                     status_code=status.HTTP_401_UNAUTHORIZED,
                     detail="Mot de passe administrateur incorrect."
                 )
 
-            token = create_admin_access_token(str(admin_id), admin_email)
-            AdminService.log_audit(
+            effective_role = role or "admin"
+            token = create_admin_access_token(str(admin_id), admin_email, role=effective_role)
+            AdminService._audit_admin_login(
                 admin_id=str(admin_id),
-                action="ADMIN_LOGIN",
-                target_type="auth",
-                target_id=str(admin_id),
-                details={"email": admin_email},
+                auth_method="admin_credentials",
+                role=effective_role,
+                email=admin_email,
                 ip_address=ip_address,
             )
             return {
@@ -307,29 +375,52 @@ class AdminService:
                 "admin": {
                     "id": str(admin_id),
                     "email": admin_email,
-                    "role": role or "admin",
+                    "role": effective_role,
                     "full_name": full_name or "Super Admin",
                 },
             }
 
         # 2. Vérification via fichier secret officiel (.sd_admin_secret.txt) si présent
         creds = AdminService._read_admin_secret_file()
-        if clean_email == creds["email"].lower() and password.strip() == creds["password"]:
-            token = create_admin_access_token(creds["uid"], creds["email"])
-            return {
-                "access_token": token,
-                "token_type": "bearer",
-                "admin": {
-                    "id": creds["uid"],
-                    "email": creds["email"],
-                    "role": "admin",
-                    "full_name": "Administrateur SD",
-                },
-            }
+        secret_email = (creds.get("email") or "").strip().lower()
+        secret_password = creds.get("password") or ""
+        secret_uid = (creds.get("uid") or "").strip()
+        if secret_email and secret_password and secret_uid and clean_email == secret_email:
+            if password.strip() == secret_password:
+                token = create_admin_access_token(secret_uid, creds["email"], role="admin")
+                AdminService._audit_admin_login(
+                    admin_id=secret_uid,
+                    auth_method="admin_secret_file",
+                    role="admin",
+                    email=creds["email"],
+                    ip_address=ip_address,
+                )
+                return {
+                    "access_token": token,
+                    "token_type": "bearer",
+                    "admin": {
+                        "id": secret_uid,
+                        "email": creds["email"],
+                        "role": "admin",
+                        "full_name": "Administrateur SD",
+                    },
+                }
+            AdminService._log_auth_refusal(
+                "SECRET_LOGIN_FAILED",
+                f"Échec authentification via secret local pour {clean_email}",
+            )
 
-        # 3. Test unitaire dev fallback
-        if settings.environment == "development" and clean_email == "test-admin@sd.media" and password == "TestAdmin2026!":
-            token = create_admin_access_token("test-admin-uuid-001", clean_email)
+        # 3. Fallback développement (strictement réservé à environment == 'development')
+        current_env = (getattr(settings, "environment", None) or "").strip().lower()
+        if current_env == "development" and clean_email == "test-admin@sd.media" and password == "TestAdmin2026!":
+            token = create_admin_access_token("test-admin-uuid-001", clean_email, role="admin")
+            AdminService._audit_admin_login(
+                admin_id="test-admin-uuid-001",
+                auth_method="dev_fallback",
+                role="admin",
+                email=clean_email,
+                ip_address=ip_address,
+            )
             return {
                 "access_token": token,
                 "token_type": "bearer",
@@ -348,41 +439,76 @@ class AdminService:
                 "email": clean_email,
                 "password": password
             })
-            if hasattr(resp, "user") and resp.user:
-                user_id = str(resp.user.id)
-                with db_manager.connect() as conn:
-                    p_rows = conn.run(
-                        "SELECT role, is_suspended, full_name FROM public.profiles WHERE id = :uid",
-                        uid=user_id
-                    )
-                    if p_rows:
-                        r_role, is_susp, r_name = p_rows[0]
-                        if is_susp:
-                            raise HTTPException(
-                                status_code=status.HTTP_403_FORBIDDEN,
-                                detail="Ce compte administrateur a été suspendu."
-                            )
-                        if r_role == "admin":
-                            token = create_admin_access_token(user_id, clean_email)
-                            return {
-                                "access_token": token,
-                                "token_type": "bearer",
-                                "admin": {
-                                    "id": user_id,
-                                    "email": clean_email,
-                                    "role": "admin",
-                                    "full_name": r_name or "Super Admin",
-                                },
-                            }
-        except HTTPException:
-            raise
-        except Exception:
-            pass
+        except Exception as supa_err:
+            if AdminService._is_supabase_auth_credential_error(supa_err):
+                resp = None
+            else:
+                AdminService._log_auth_refusal(
+                    "PROVIDER_UNAVAILABLE",
+                    f"Panne fournisseur Supabase Auth lors de la connexion admin ({type(supa_err).__name__})",
+                )
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="Service d'authentification temporairement indisponible.",
+                )
 
-        AdminService.log_system_error(
-            source="admin_auth",
-            error_type="LOGIN_FAILED",
-            message=f"Tentative de connexion admin échouée pour l'email: {clean_email}",
+        if resp is not None and hasattr(resp, "user") and resp.user:
+            user_id = str(resp.user.id)
+            with db_manager.connect() as conn:
+                p_rows = conn.run(
+                    "SELECT role, is_suspended, full_name FROM public.profiles WHERE id = :uid",
+                    uid=user_id
+                )
+            if not p_rows:
+                AdminService._log_auth_refusal(
+                    "PROFILE_NOT_FOUND",
+                    f"Connexion Supabase Auth refusée (profil absent) pour uid={user_id}",
+                )
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Profil administrateur introuvable.",
+                )
+            r_role, is_susp, r_name = p_rows[0]
+            if is_susp:
+                AdminService._log_auth_refusal(
+                    "ACCOUNT_SUSPENDED",
+                    f"Connexion Supabase Auth refusée (compte suspendu) pour {clean_email}",
+                )
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Ce compte administrateur a été suspendu."
+                )
+            if r_role not in ("owner", "admin"):
+                AdminService._log_auth_refusal(
+                    "ROLE_UNAUTHORIZED",
+                    f"Connexion Supabase Auth refusée (rôle '{r_role}' non autorisé) pour {clean_email}",
+                )
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Accès refusé. Seuls les rôles 'owner' et 'admin' ont accès à cette console.",
+                )
+            token = create_admin_access_token(user_id, clean_email, role=r_role)
+            AdminService._audit_admin_login(
+                admin_id=user_id,
+                auth_method="supabase_auth",
+                role=r_role,
+                email=clean_email,
+                ip_address=ip_address,
+            )
+            return {
+                "access_token": token,
+                "token_type": "bearer",
+                "admin": {
+                    "id": user_id,
+                    "email": clean_email,
+                    "role": r_role,
+                    "full_name": r_name or "Super Admin",
+                },
+            }
+
+        AdminService._log_auth_refusal(
+            "LOGIN_FAILED",
+            f"Tentative de connexion admin échouée pour l'email: {clean_email}",
         )
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -406,33 +532,52 @@ class AdminService:
         effective_email = email
         effective_name = full_name or "Administrateur SD"
 
-        # 1. Si un jeton JWT Supabase est fourni, le valider
-        if token:
+        # 1. Validation stricte du jeton JWT Supabase lorsqu'il est fourni
+        if token is not None:
+            if not str(token).strip():
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Jeton d'authentification Google invalide.",
+                )
             from app.core.security import decode_supabase_jwt
             try:
                 payload = decode_supabase_jwt(token)
-                effective_uid = payload.get("sub") or payload.get("id") or effective_uid
-                effective_email = payload.get("email") or effective_email
-                effective_name = payload.get("user_metadata", {}).get("full_name") or effective_name
-            except Exception as e:
-                logger.warning("Erreur validation JWT Google Supabase: %s", e)
-                if not effective_uid:
-                    raise HTTPException(
-                        status_code=status.HTTP_401_UNAUTHORIZED,
-                        detail="Jeton d'authentification Google invalide."
-                    )
+            except Exception:
+                logger.warning("Échec validation JWT Google Supabase (jeton rejeté)")
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Jeton d'authentification Google invalide.",
+                )
+
+            token_uid = str(payload.get("sub") or payload.get("id") or "").strip()
+            if not token_uid:
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Jeton d'authentification Google invalide (identifiant manquant).",
+                )
+            if user_id is not None and str(user_id).strip() and str(user_id).strip() != token_uid:
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Incohérence d'identité entre le jeton et l'identifiant fourni.",
+                )
+            effective_uid = token_uid
+            effective_email = payload.get("email") or effective_email
+            effective_name = payload.get("user_metadata", {}).get("full_name") or effective_name
 
         if not effective_uid or not effective_email:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Identifiant ou email Google manquant."
+                detail="Identifiant ou email Google manquant.",
             )
 
-        # 2. Vérifier les administrateurs enregistrés en base
+        # 2. Vérifier les administrateurs enregistrés en base avec verrou consultatif transactionnel
+        effective_role = "admin"
         with db_manager.connect() as conn:
-            # Vérifier si un administrateur réel (non-placeholder) existe déjà
+            conn.run("SELECT pg_advisory_xact_lock(9331429)")
+
+            # Vérifier si un owner ou un admin réel (non-placeholder) existe déjà
             existing_admins = conn.run(
-                "SELECT id, email FROM public.profiles WHERE role = 'admin' AND email != 'admin@sd.media'"
+                "SELECT id, email, role FROM public.profiles WHERE role IN ('owner', 'admin') AND LOWER(email) != 'admin@sd.media'"
             )
 
             is_first_admin = (len(existing_admins) == 0)
@@ -440,12 +585,12 @@ class AdminService:
             # Vérifier le profil de l'utilisateur qui se connecte
             user_rows = conn.run(
                 "SELECT id, role, is_suspended, email FROM public.profiles WHERE id = :uid",
-                uid=str(effective_uid)
+                uid=str(effective_uid),
             )
 
             if is_first_admin:
                 # PREMIER COMPTE INSCRIT : DEVIENT OFFICIELLEMENT L'ADMINISTRATEUR
-                logger.info("Premier compte Google enregistré désigné comme ADMIN officiel : %s (%s)", effective_email, effective_uid)
+                logger.info("Premier compte Google enregistré désigné comme ADMIN officiel : uid=%s", effective_uid)
                 conn.run(
                     """
                     INSERT INTO public.profiles (id, email, full_name, role, tier, preferences, is_suspended, created_at, updated_at)
@@ -464,39 +609,68 @@ class AdminService:
                 # Rétrograder l'ancien placeholder si présent
                 conn.run(
                     "UPDATE public.profiles SET role = 'user' WHERE email = 'admin@sd.media' AND id != :uid",
-                    uid=str(effective_uid)
+                    uid=str(effective_uid),
+                )
+                # Audit strictement atomique dans la même transaction avant COMMIT
+                AdminService.log_audit(
+                    admin_id=str(effective_uid),
+                    action="ADMIN_GOOGLE_LOGIN",
+                    target_type="auth",
+                    target_id=str(effective_uid),
+                    details={
+                        "email": effective_email,
+                        "is_first_admin": True,
+                        "event": "first_admin_promotion",
+                    },
+                    ip_address=ip_address,
+                    conn=conn,
                 )
             else:
-                # Un admin existe déjà : vérifier que ce compte est bien admin
+                # Un owner ou admin existe déjà : vérifier que ce compte est bien owner ou admin
                 if not user_rows:
                     raise HTTPException(
                         status_code=status.HTTP_403_FORBIDDEN,
-                        detail="Accès refusé. Ce compte Google n'a pas les droits d'administration."
+                        detail="Accès refusé. Ce compte Google n'a pas les droits d'administration.",
                     )
                 row_id, role, is_suspended, db_email = user_rows[0]
                 if is_suspended:
                     raise HTTPException(
                         status_code=status.HTTP_403_FORBIDDEN,
-                        detail="Compte administrateur suspendu."
+                        detail="Compte administrateur suspendu.",
                     )
-                if role != "admin":
+                if role not in ("owner", "admin"):
                     raise HTTPException(
                         status_code=status.HTTP_403_FORBIDDEN,
-                        detail="Accès refusé. Seul l'administrateur officiel a accès à cette console."
+                        detail="Accès refusé. Seuls les rôles 'owner' et 'admin' ont accès à cette console.",
                     )
+                effective_role = role
 
-        # Génération du token admin
-        admin_jwt = create_admin_access_token(str(effective_uid), str(effective_email))
-
-        # Traces d'audit
-        AdminService.log_audit(
-            admin_id=str(effective_uid),
-            action="ADMIN_GOOGLE_LOGIN",
-            target_type="auth",
-            target_id=str(effective_uid),
-            details={"email": effective_email, "is_first_admin": is_first_admin, "ip_address": ip_address},
-            ip_address=ip_address,
+        # Génération du token admin uniquement après confirmation transactionnelle
+        admin_jwt = create_admin_access_token(
+            str(effective_uid),
+            str(effective_email),
+            role=effective_role,
         )
+
+        # Pour un administrateur existant (sans mutation de privilège) : stratégie hybride non bloquante avec alerte critique
+        if not is_first_admin:
+            try:
+                with db_manager.connect() as audit_conn:
+                    AdminService.log_audit(
+                        admin_id=str(effective_uid),
+                        action="ADMIN_GOOGLE_LOGIN",
+                        target_type="auth",
+                        target_id=str(effective_uid),
+                        details={"email": effective_email, "is_first_admin": False, "role": effective_role},
+                        ip_address=ip_address,
+                        conn=audit_conn,
+                    )
+            except Exception as audit_err:
+                logger.critical(
+                    "ALERTE CRITIQUE AUDIT: échec journalisation ADMIN_GOOGLE_LOGIN pour admin_id=%s (%s)",
+                    effective_uid,
+                    type(audit_err).__name__,
+                )
 
         return {
             "access_token": admin_jwt,
@@ -504,9 +678,9 @@ class AdminService:
             "admin": {
                 "id": str(effective_uid),
                 "email": effective_email,
-                "role": "admin",
+                "role": effective_role,
                 "full_name": effective_name,
-            }
+            },
         }
 
     @staticmethod
@@ -785,15 +959,17 @@ class AdminService:
                     reason=reason or "Suspension indéterminée",
                 )
 
+            AdminService.log_audit(
+                admin_id=admin_id,
+                action="USER_SUSPEND",
+                target_type="user",
+                target_id=user_id,
+                details={"duration_hours": duration_hours, "reason": reason},
+                ip_address=ip_address,
+                conn=conn,
+            )
+
         invalidate_user_profile_cache(user_id)
-        AdminService.log_audit(
-            admin_id=admin_id,
-            action="USER_SUSPEND",
-            target_type="user",
-            target_id=user_id,
-            details={"duration_hours": duration_hours, "reason": reason},
-            ip_address=ip_address,
-        )
 
         return {
             "success": True,
@@ -834,15 +1010,17 @@ class AdminService:
                 reason=reason.strip(),
             )
 
+            AdminService.log_audit(
+                admin_id=admin_id,
+                action="USER_BLOCK",
+                target_type="user",
+                target_id=user_id,
+                details={"reason": reason.strip()},
+                ip_address=ip_address,
+                conn=conn,
+            )
+
         invalidate_user_profile_cache(user_id)
-        AdminService.log_audit(
-            admin_id=admin_id,
-            action="USER_BLOCK",
-            target_type="user",
-            target_id=user_id,
-            details={"reason": reason.strip()},
-            ip_address=ip_address,
-        )
 
         return {
             "success": True,
@@ -877,15 +1055,17 @@ class AdminService:
                 uid=user_id,
             )
 
+            AdminService.log_audit(
+                admin_id=admin_id,
+                action="USER_UNBLOCK",
+                target_type="user",
+                target_id=user_id,
+                details={"action": "reactivation"},
+                ip_address=ip_address,
+                conn=conn,
+            )
+
         invalidate_user_profile_cache(user_id)
-        AdminService.log_audit(
-            admin_id=admin_id,
-            action="USER_UNBLOCK",
-            target_type="user",
-            target_id=user_id,
-            details={"action": "reactivation"},
-            ip_address=ip_address,
-        )
 
         return {
             "success": True,
@@ -957,15 +1137,17 @@ class AdminService:
                     uid=user_id,
                 )
 
+            AdminService.log_audit(
+                admin_id=admin_id,
+                action="CHANGE_USER_TIER",
+                target_type="user",
+                target_id=user_id,
+                details={"old_tier": old_tier, "new_tier": tier},
+                ip_address=ip_address,
+                conn=conn,
+            )
+
         invalidate_user_profile_cache(user_id)
-        AdminService.log_audit(
-            admin_id=admin_id,
-            action="CHANGE_USER_TIER",
-            target_type="user",
-            target_id=user_id,
-            details={"old_tier": old_tier, "new_tier": tier},
-            ip_address=ip_address,
-        )
 
         return {
             "success": True,
@@ -1168,25 +1350,31 @@ class AdminService:
     ):
         """Enregistre une action administrative dans la piste d'audit."""
         import json
-        try:
-            query = """
-            INSERT INTO public.admin_audit_logs (id, admin_id, action, target_type, target_id, details, ip_address, created_at)
-            VALUES (:id, :aid, :act, :ttype, :tid, CAST(:det AS jsonb), :ip, NOW())
-            """
-            params = dict(
-                id=str(uuid.uuid4()),
-                aid=admin_id,
-                act=action,
-                ttype=target_type,
-                tid=target_id,
-                det=json.dumps(details or {}),
-                ip=ip_address,
-            )
-            if conn is not None:
+
+        query = """
+        INSERT INTO public.admin_audit_logs (id, admin_id, action, target_type, target_id, details, ip_address, created_at)
+        VALUES (:id, :aid, :act, :ttype, :tid, CAST(:det AS jsonb), :ip, NOW())
+        """
+        params = dict(
+            id=str(uuid.uuid4()),
+            aid=admin_id,
+            act=action,
+            ttype=target_type,
+            tid=target_id,
+            det=json.dumps(details or {}),
+            ip=ip_address,
+        )
+        if conn is not None:
+            try:
                 conn.run(query, **params)
-            else:
-                with db_manager.connect() as c:
-                    c.run(query, **params)
+            except Exception as e:
+                logger.error("Échec écriture admin_audit_log (transaction partagée): %s", e)
+                raise
+            return
+
+        try:
+            with db_manager.connect() as c:
+                c.run(query, **params)
         except Exception as e:
             logger.error("Échec écriture admin_audit_log: %s", e)
 
@@ -2297,14 +2485,15 @@ class AdminService:
                 """,
                 val=json.dumps(payload),
             )
-        AdminService.log_audit(
-            admin_id=admin_id,
-            action="UPDATE_AI_ALERT_THRESHOLDS",
-            target_type="ai_gateway",
-            target_id="ai_observability_thresholds",
-            details=payload,
-            ip_address=ip_address,
-        )
+            AdminService.log_audit(
+                admin_id=admin_id,
+                action="UPDATE_AI_ALERT_THRESHOLDS",
+                target_type="ai_gateway",
+                target_id="ai_observability_thresholds",
+                details=payload,
+                ip_address=ip_address,
+                conn=conn,
+            )
         return AiObservabilityThresholds(**payload)
 
 
@@ -2358,14 +2547,15 @@ class AdminService:
                 admin_id=admin_id,
             )
 
-        AdminService.log_audit(
-            admin_id=admin_id,
-            action="SYSTEM_SETTING_UPDATE",
-            target_type="settings",
-            target_id=key,
-            details={"key": key, "new_value": value},
-            ip_address=ip_address,
-        )
+            AdminService.log_audit(
+                admin_id=admin_id,
+                action="SYSTEM_SETTING_UPDATE",
+                target_type="settings",
+                target_id=key,
+                details={"key": key, "new_value": value},
+                ip_address=ip_address,
+                conn=conn,
+            )
 
         return {"success": True, "key": key, "value": value}
 
@@ -2414,14 +2604,15 @@ class AdminService:
                 set_sql = ", ".join(updates)
                 conn.run(f"UPDATE public.plans SET {set_sql} WHERE id = :pid", **params)
 
-        AdminService.log_audit(
-            admin_id=admin_id,
-            action="PLAN_UPDATE",
-            target_type="plan",
-            target_id=plan_id,
-            details=params,
-            ip_address=ip_address,
-        )
+            AdminService.log_audit(
+                admin_id=admin_id,
+                action="PLAN_UPDATE",
+                target_type="plan",
+                target_id=plan_id,
+                details=params,
+                ip_address=ip_address,
+                conn=conn,
+            )
 
         return {"success": True, "plan_id": plan_id, "updated_fields": list(params.keys())}
 

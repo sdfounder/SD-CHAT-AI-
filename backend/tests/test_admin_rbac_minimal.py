@@ -547,3 +547,190 @@ def test_bearer_and_web_cookie_csrf_compatibility(patched_admin_env):
         json=payload,
         headers={"Authorization": f"Bearer {support_tok}"},
     ).status_code == 403
+
+
+
+def test_assign_or_update_role_audit_failure_rolls_back_and_skips_cache_invalidation():
+    """Option A : un échec d'INSERT dans log_audit(..., conn=conn) annule la tx et bloque l'invalidation du cache."""
+    profiles = {
+        "owner-1": {"email": "o1@sd-chat.ai", "full_name": "Owner 1", "role": "owner", "is_suspended": False},
+        "owner-2": {"email": "o2@sd-chat.ai", "full_name": "Owner 2", "role": "owner", "is_suspended": False},
+    }
+    admin_creds = {
+        "owner-1": {"email": "o1@sd-chat.ai", "is_super_admin": True},
+        "owner-2": {"email": "o2@sd-chat.ai", "is_super_admin": True},
+    }
+    failing_connect, fail_state = _make_fake_db(
+        profiles, admin_creds, fail_on="INSERT INTO public.admin_audit_logs"
+    )
+
+    with (
+        patch("app.database.connection.db_manager.connect", side_effect=failing_connect),
+        patch("app.services.admin_service.invalidate_user_profile_cache") as mock_invalidate,
+    ):
+        with pytest.raises(RuntimeError, match="admin_audit_logs"):
+            AdminService.assign_or_update_role(
+                actor_admin_id="owner-1",
+                actor_role="owner",
+                payload=AssignRoleRequest(user_id="owner-2", role="admin", comment="test audit fail"),
+            )
+
+    assert fail_state["rolled_back"] == 1
+    assert fail_state["committed"] == 0
+    assert profiles["owner-2"]["role"] == "owner"
+    assert admin_creds["owner-2"]["is_super_admin"] is True
+    mock_invalidate.assert_not_called()
+
+
+
+def _make_lot1_db(fail_audit: bool = False):
+    """Gestionnaire DatabaseConnectionManager réel avec connexion pg8000 simulée pour le Lot 1."""
+    import pg8000.exceptions
+    from app.database.connection import DatabaseConnectionManager
+
+    mgr = DatabaseConnectionManager()
+    created = []
+
+    class _FakeLot1Conn:
+        def __init__(self):
+            self.commands = []
+            self.closed = False
+
+        def run(self, sql: str, **params):
+            normalized = " ".join(sql.split())
+            self.commands.append(normalized)
+            if "INSERT INTO public.admin_audit_logs" in normalized and fail_audit:
+                raise pg8000.exceptions.DatabaseError("audit insert failed")
+            if "SELECT COUNT(*) FROM public.admin_credentials" in normalized:
+                return [(0,)]
+            if "SELECT id, email, tier FROM public.profiles WHERE id = :uid" in normalized:
+                return [("u-1", "u1@sd-chat.ai", "free")]
+            if "SELECT id, email FROM public.profiles WHERE id = :uid" in normalized:
+                return [("u-1", "u1@sd-chat.ai")]
+            if "SELECT id FROM public.subscriptions WHERE user_id = :uid LIMIT 1" in normalized:
+                return []
+            if "SELECT id, name FROM public.plans WHERE id = :pid" in normalized:
+                return [("premium", "Premium")]
+            return []
+
+        def close(self):
+            self.closed = True
+
+    def _create():
+        c = _FakeLot1Conn()
+        created.append(c)
+        return c
+
+    mgr._create_connection = _create
+    return mgr, created
+
+
+@pytest.mark.parametrize(
+    "case_name,caller,expect_cache_invalidation",
+    [
+        (
+            "register_first_admin",
+            lambda: AdminService.register_first_admin(
+                email="founder@sd-chat.ai",
+                password="StrongPassword123!",
+                full_name="Founder",
+                user_id="uid-founder",
+            ),
+            True,
+        ),
+        (
+            "suspend_user",
+            lambda: AdminService.suspend_user(
+                admin_id="owner-1", user_id="u-1", duration_hours=24, reason="test suspend"
+            ),
+            True,
+        ),
+        (
+            "block_user",
+            lambda: AdminService.block_user(
+                admin_id="owner-1", user_id="u-1", reason="violation grave"
+            ),
+            True,
+        ),
+        (
+            "unblock_user",
+            lambda: AdminService.unblock_user(admin_id="owner-1", user_id="u-1"),
+            True,
+        ),
+        (
+            "update_user_tier",
+            lambda: AdminService.update_user_tier(
+                admin_id="owner-1", user_id="u-1", tier="premium"
+            ),
+            True,
+        ),
+        (
+            "update_setting",
+            lambda: AdminService.update_setting(
+                admin_id="owner-1", key="maintenance_mode", value={"enabled": False}
+            ),
+            False,
+        ),
+        (
+            "update_plan",
+            lambda: AdminService.update_plan(
+                admin_id="owner-1", plan_id="premium", ai_queries_limit=500
+            ),
+            False,
+        ),
+    ],
+)
+def test_lot1_7_critical_operations_atomic_nominal_and_audit_failure(
+    case_name, caller, expect_cache_invalidation
+):
+    """Vérifie l'atomicité nominale (1 connexion, audit avant COMMIT) et le ROLLBACK complet sur échec d'audit."""
+    import pg8000.exceptions
+
+    # 1. Cas nominal : 1 seule connexion, 1 seule insertion audit strictement avant COMMIT
+    mgr_ok, created_ok = _make_lot1_db(fail_audit=False)
+    with (
+        patch("app.services.admin_service.db_manager", mgr_ok),
+        patch("app.services.admin_service.invalidate_user_profile_cache") as mock_inv_ok,
+        patch("app.services.admin_service.create_admin_access_token", return_value="jwt-ok") as mock_jwt_ok,
+        patch("app.services.admin_service.os.path.exists", return_value=False),
+        patch("app.database.supabase.supabase") as mock_supa,
+    ):
+        mock_supa.auth.sign_up.return_value = None
+        result = caller()
+
+    assert len(created_ok) == 1, f"{case_name}: doit utiliser exactement 1 connexion"
+    sqls_ok = created_ok[0].commands
+    audit_indices = [i for i, s in enumerate(sqls_ok) if "INSERT INTO public.admin_audit_logs" in s]
+    commit_indices = [i for i, s in enumerate(sqls_ok) if s == "COMMIT"]
+    assert len(audit_indices) == 1, f"{case_name}: doit insérer exactement 1 trace d'audit"
+    assert len(commit_indices) == 1, f"{case_name}: doit exécuter exactement 1 COMMIT"
+    assert audit_indices[0] < commit_indices[0], f"{case_name}: l'audit doit précéder le COMMIT"
+    assert "ROLLBACK" not in sqls_ok
+    if expect_cache_invalidation:
+        mock_inv_ok.assert_called_once()
+    if case_name == "register_first_admin":
+        mock_jwt_ok.assert_called_once()
+        assert result["access_token"] == "jwt-ok"
+    else:
+        assert result["success"] is True
+
+    # 2. Échec d'insertion d'audit : ROLLBACK, aucun COMMIT, exception propagée, pas de cache/JWT
+    mgr_fail, created_fail = _make_lot1_db(fail_audit=True)
+    with (
+        patch("app.services.admin_service.db_manager", mgr_fail),
+        patch("app.services.admin_service.invalidate_user_profile_cache") as mock_inv_fail,
+        patch("app.services.admin_service.create_admin_access_token", return_value="jwt-bad") as mock_jwt_fail,
+    ):
+        with pytest.raises(pg8000.exceptions.DatabaseError, match="audit insert failed"):
+            caller()
+
+    assert len(created_fail) == 1
+    sqls_fail = created_fail[0].commands
+    assert "COMMIT" not in sqls_fail
+    assert "ROLLBACK" in sqls_fail
+    assert created_fail[0].closed is True
+    assert mgr_fail._conn is None
+    assert mgr_fail._depth == 0
+    mock_inv_fail.assert_not_called()
+    if case_name == "register_first_admin":
+        mock_jwt_fail.assert_not_called()

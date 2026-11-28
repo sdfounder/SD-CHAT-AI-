@@ -354,3 +354,124 @@ def test_all_existing_scenarios_release_lock():
     assert mgr_http._depth == 0
     assert mgr_http._conn is None
     _assert_lock_released(mgr_http)
+
+
+def test_log_audit_shared_conn_success_and_sql_or_network_failure_propagates():
+    """Option A : log_audit(..., conn=conn) réussit normalement, et propage erreur SQL ou réseau avec ROLLBACK."""
+    # 1. Succès
+    mgr_ok, created_ok = _make_manager()
+    with mgr_ok.connect() as conn:
+        AdminService.log_audit(admin_id="admin-1", action="TEST_OK", conn=conn)
+    sqls_ok = [cmd for cmd, _ in created_ok[0].commands]
+    assert sqls_ok[0] == "BEGIN"
+    assert any("INSERT INTO public.admin_audit_logs" in s for s in sqls_ok)
+    assert sqls_ok[-1] == "COMMIT"
+
+    # 2. Erreur SQL propagée -> ROLLBACK
+    mgr_sql, created_sql = _make_manager(
+        fail_on={"INSERT INTO public.admin_audit_logs": pg8000.exceptions.DatabaseError("constraint fail")}
+    )
+    with pytest.raises(pg8000.exceptions.DatabaseError, match="constraint fail"):
+        with mgr_sql.connect() as conn:
+            AdminService.log_audit(admin_id="admin-1", action="TEST_SQL_ERR", conn=conn)
+    sqls_sql = [cmd for cmd, _ in created_sql[0].commands]
+    assert "COMMIT" not in sqls_sql
+    assert "ROLLBACK" in sqls_sql
+    assert created_sql[0].closed is True
+    assert mgr_sql._conn is None
+    assert mgr_sql._depth == 0
+    _assert_lock_released(mgr_sql)
+
+    # 3. Erreur réseau propagée -> ROLLBACK
+    mgr_net, created_net = _make_manager(
+        fail_on={"INSERT INTO public.admin_audit_logs": OSError(104, "Connection reset")}
+    )
+    with pytest.raises(OSError, match="Connection reset"):
+        with mgr_net.connect() as conn:
+            AdminService.log_audit(admin_id="admin-1", action="TEST_NET_ERR", conn=conn)
+    sqls_net = [cmd for cmd, _ in created_net[0].commands]
+    assert "COMMIT" not in sqls_net
+    assert "ROLLBACK" in sqls_net
+    assert created_net[0].closed is True
+    assert mgr_net._conn is None
+    assert mgr_net._depth == 0
+    _assert_lock_released(mgr_net)
+
+
+def test_log_audit_without_conn_preserves_historical_non_blocking_behavior():
+    """conn=None : conserve le comportement historique (absorbe l'erreur et journalise sans bloquer)."""
+    mgr, created = _make_manager(
+        fail_on={"INSERT INTO public.admin_audit_logs": RuntimeError("audit down")}
+    )
+    with patch("app.services.admin_service.db_manager", mgr):
+        AdminService.log_audit(admin_id="admin-1", action="TEST_DETACHED", conn=None)
+
+    sqls = [cmd for cmd, _ in created[0].commands]
+    assert "COMMIT" not in sqls
+    assert "ROLLBACK" in sqls
+    assert created[0].closed is True
+    assert mgr._conn is None
+    assert mgr._depth == 0
+    _assert_lock_released(mgr)
+
+
+def test_control_center_update_application_settings_audit_failures_rollback():
+    """Échec d'un audit intermédiaire ou du dernier audit dans update_application_settings -> ROLLBACK sans COMMIT."""
+    from app.schemas.admin_schemas import ControlCenterApplicationUpdate
+    from app.services.control_center_service import ControlCenterService
+
+    for fail_on_call in (1, 2):
+        mgr = DatabaseConnectionManager()
+        audit_calls = {"count": 0}
+
+        class _CCFakeConn(_FakePgConnection):
+            def run(self, sql: str, **params):
+                normalized = " ".join(sql.split())
+                self.commands.append((normalized, params))
+                if "SELECT key, value FROM public.system_settings" in normalized:
+                    return []
+                if "INSERT INTO public.admin_audit_logs" in normalized:
+                    audit_calls["count"] += 1
+                    if audit_calls["count"] == fail_on_call:
+                        raise pg8000.exceptions.DatabaseError(f"audit fail #{fail_on_call}")
+                return []
+
+        fake_conn = _CCFakeConn()
+        mgr._create_connection = lambda fc=fake_conn: fc
+
+        payload = ControlCenterApplicationUpdate(
+            maintenance_enabled=True,
+            registrations_open=False,
+        )
+        with patch("app.services.control_center_service.db_manager", mgr):
+            with pytest.raises(pg8000.exceptions.DatabaseError, match=f"audit fail #{fail_on_call}"):
+                ControlCenterService.update_application_settings(
+                    admin_id="owner-1",
+                    payload=payload,
+                )
+
+        sqls = [cmd for cmd, _ in fake_conn.commands]
+        assert "COMMIT" not in sqls
+        assert "ROLLBACK" in sqls
+        assert fake_conn.closed is True
+        assert mgr._conn is None
+        assert mgr._depth == 0
+        _assert_lock_released(mgr)
+
+
+def test_commit_in_failed_transaction_block_classified_as_confirmed_failure():
+    """pg8000 lève InterfaceError('in failed transaction block') si COMMIT suit un 25P02 : outcome_unknown=False."""
+    mgr, created = _make_manager(
+        fail_on={"COMMIT": pg8000.exceptions.InterfaceError("in failed transaction block")}
+    )
+
+    with pytest.raises(TransactionCommitError) as exc_info:
+        with mgr.connect() as conn:
+            conn.run("SELECT 1")
+
+    assert exc_info.value.outcome_unknown is False
+    assert "non validée" in str(exc_info.value).lower()
+    assert created[0].closed is True
+    assert mgr._conn is None
+    assert mgr._depth == 0
+    _assert_lock_released(mgr)

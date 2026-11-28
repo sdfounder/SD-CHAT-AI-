@@ -727,14 +727,15 @@ class IncidentService:
                 notes=json.dumps(notes),
             )
 
-        AdminService.log_audit(
-            admin_id=admin_id,
-            action="INCIDENT_ACKNOWLEDGE",
-            target_type="incident",
-            target_id=incident_id,
-            details={"admin_email": admin_email, "new_status": "investigating"},
-            ip_address=ip_address,
-        )
+            AdminService.log_audit(
+                admin_id=admin_id,
+                action="INCIDENT_ACKNOWLEDGE",
+                target_type="incident",
+                target_id=incident_id,
+                details={"admin_email": admin_email, "new_status": "investigating"},
+                ip_address=ip_address,
+                conn=conn,
+            )
         return {"success": True, "incident_id": incident_id, "status": "investigating"}
 
     @classmethod
@@ -775,14 +776,15 @@ class IncidentService:
                 notes=json.dumps(notes),
             )
 
-        AdminService.log_audit(
-            admin_id=admin_id,
-            action="INCIDENT_RESOLVE",
-            target_type="incident",
-            target_id=incident_id,
-            details={"admin_email": admin_email, "comment": comment},
-            ip_address=ip_address,
-        )
+            AdminService.log_audit(
+                admin_id=admin_id,
+                action="INCIDENT_RESOLVE",
+                target_type="incident",
+                target_id=incident_id,
+                details={"admin_email": admin_email, "comment": comment},
+                ip_address=ip_address,
+                conn=conn,
+            )
         return {"success": True, "incident_id": incident_id, "status": "resolved"}
 
     @classmethod
@@ -823,14 +825,15 @@ class IncidentService:
                 notes=json.dumps(notes),
             )
 
-        AdminService.log_audit(
-            admin_id=admin_id,
-            action="INCIDENT_REOPEN",
-            target_type="incident",
-            target_id=incident_id,
-            details={"admin_email": admin_email, "comment": comment},
-            ip_address=ip_address,
-        )
+            AdminService.log_audit(
+                admin_id=admin_id,
+                action="INCIDENT_REOPEN",
+                target_type="incident",
+                target_id=incident_id,
+                details={"admin_email": admin_email, "comment": comment},
+                ip_address=ip_address,
+                conn=conn,
+            )
         return {"success": True, "incident_id": incident_id, "status": "open"}
 
     @classmethod
@@ -905,14 +908,15 @@ class IncidentService:
                 assigned_to=assigned_to.strip(),
             )
 
-        AdminService.log_audit(
-            admin_id=admin_id,
-            action="INCIDENT_ASSIGN",
-            target_type="incident",
-            target_id=incident_id,
-            details={"admin_email": admin_email, "assigned_to": assigned_to.strip()},
-            ip_address=ip_address,
-        )
+            AdminService.log_audit(
+                admin_id=admin_id,
+                action="INCIDENT_ASSIGN",
+                target_type="incident",
+                target_id=incident_id,
+                details={"admin_email": admin_email, "assigned_to": assigned_to.strip()},
+                ip_address=ip_address,
+                conn=conn,
+            )
         return {"success": True, "incident_id": incident_id, "assigned_to": assigned_to.strip()}
 
     @classmethod
@@ -957,14 +961,15 @@ class IncidentService:
                 notes=json.dumps(notes),
             )
 
-        AdminService.log_audit(
-            admin_id=admin_id,
-            action="INCIDENT_SILENCE",
-            target_type="incident",
-            target_id=incident_id,
-            details={"duration_minutes": duration_minutes, "reason": reason},
-            ip_address=ip_address,
-        )
+            AdminService.log_audit(
+                admin_id=admin_id,
+                action="INCIDENT_SILENCE",
+                target_type="incident",
+                target_id=incident_id,
+                details={"duration_minutes": duration_minutes, "reason": reason},
+                ip_address=ip_address,
+                conn=conn,
+            )
         return {"success": True, "incident_id": incident_id, "cooldown_until": cooldown_until.isoformat()}
 
     @classmethod

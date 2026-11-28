@@ -37,12 +37,14 @@ class NestedTransactionError(RuntimeError):
 
 def _is_network_or_transport_error(err: Exception) -> bool:
     """Détermine si l'erreur COMMIT relève d'une perte réseau/transport rendant l'issue incertaine."""
+    msg = str(err).lower()
+    if "in failed transaction block" in msg:
+        return False
     if isinstance(err, (OSError, ConnectionError, TimeoutError, pg8000.exceptions.InterfaceError)):
         return True
     cause = getattr(err, "__cause__", None) or getattr(err, "__context__", None)
     if cause is not None and isinstance(cause, (OSError, ConnectionError, TimeoutError)):
         return True
-    msg = str(err).lower()
     return any(tok in msg for tok in ("network", "socket", "connection", "timeout", "broken pipe", "eof", "reset"))
 
 
