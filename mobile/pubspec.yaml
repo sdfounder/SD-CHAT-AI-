@@ -39,6 +39,9 @@ dependencies:
   flutter_markdown: ^0.7.7+1
   markdown: ^7.3.0
   speech_to_text: ^7.5.0
+  record: ^6.0.0
+  flutter_pcm_sound: ^3.3.3
+  web_socket_channel: ^3.0.3
   image_picker: ^1.2.3
   file_picker: ^10.3.3
   url_launcher: ^6.3.1

@@ -13,12 +13,14 @@ import '../../../core/services/chat_api_service.dart';
 import '../../../shared/models/chat_attachment.dart';
 import '../../../shared/widgets/sd_card.dart';
 import '../../../shared/widgets/sd_sheet_header.dart';
+import '../../live_voice/screens/live_voice_screen.dart';
 
 class ChatInputBar extends StatefulWidget {
   final void Function(String text, List<ChatAttachment> attachments) onSend;
   final bool isStreaming;
   final VoidCallback? onStop;
   final String? conversationId;
+  final VoidCallback? onOpenLiveVoice;
 
   const ChatInputBar({
     super.key,
@@ -26,6 +28,7 @@ class ChatInputBar extends StatefulWidget {
     this.isStreaming = false,
     this.onStop,
     this.conversationId,
+    this.onOpenLiveVoice,
   });
 
   @override
@@ -42,6 +45,7 @@ class _ChatInputBarState extends State<ChatInputBar> with SingleTickerProviderSt
   late Animation<double> _pulseAnimation;
 
   bool _hasText = false;
+  bool _isOpeningLiveVoice = false;
   String _textBeforeDictation = '';
 
   // Liste des pièces jointes en attente d'envoi
@@ -516,6 +520,31 @@ class _ChatInputBarState extends State<ChatInputBar> with SingleTickerProviderSt
     }
   }
 
+  Future<void> _openLiveVoice() async {
+    if (widget.isStreaming || _isOpeningLiveVoice) return;
+    _isOpeningLiveVoice = true;
+    try {
+      HapticFeedback.selectionClick();
+      if (_voice.isListening) {
+        await _voice.stopListening();
+      }
+      if (!mounted) return;
+      if (widget.onOpenLiveVoice != null) {
+        widget.onOpenLiveVoice!();
+        return;
+      }
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => LiveVoiceScreen(
+            conversationId: widget.conversationId,
+          ),
+        ),
+      );
+    } finally {
+      _isOpeningLiveVoice = false;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = context.sdColors;
@@ -719,6 +748,8 @@ class _ChatInputBarState extends State<ChatInputBar> with SingleTickerProviderSt
                       duration: reduceMotion ? Duration.zero : SDMotion.normal,
                       margin: const EdgeInsets.only(bottom: 2),
                       child: IconButton(
+                        constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+                        padding: const EdgeInsets.all(6),
                         icon: isListening
                             ? ScaleTransition(
                                 scale: reduceMotion ? const AlwaysStoppedAnimation(1.0) : _pulseAnimation,
@@ -745,6 +776,27 @@ class _ChatInputBarState extends State<ChatInputBar> with SingleTickerProviderSt
                           HapticFeedback.selectionClick();
                           _toggleDictation();
                         },
+                      ),
+                    ),
+                  ),
+
+                  // Point d'entrée Live Voice (conversation vocale temps réel)
+                  Semantics(
+                    button: true,
+                    enabled: !widget.isStreaming,
+                    label: 'Ouvrir le mode Live Voice',
+                    child: Container(
+                      margin: const EdgeInsets.only(bottom: 2),
+                      child: IconButton(
+                        constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+                        padding: const EdgeInsets.all(6),
+                        icon: Icon(
+                          Icons.graphic_eq_rounded,
+                          size: 21,
+                          color: widget.isStreaming ? colors.textMuted : colors.accent,
+                        ),
+                        tooltip: 'Mode Live Voice',
+                        onPressed: widget.isStreaming ? null : _openLiveVoice,
                       ),
                     ),
                   ),
