@@ -33,20 +33,25 @@ class ChatService:
     async def stream_chat(
         user: AuthenticatedUser,
         request: SendMessageRequest,
+        prefetched_plan: Optional[str] = None,
     ) -> AsyncGenerator[str, None]:
         """
         Orchestre le flux complet de message via le SD AI GATEWAY :
-        1. Résolution du plan utilisateur et du modèle autorisé.
+        1. Résolution du plan utilisateur et du modèle autorisé (réutilise prefetched_plan si fourni).
         2. Résolution ou création de la conversation.
         3. Persistance du message utilisateur.
-        4. Récupération et optimisation du contexte.
+        4. Récupération et optimisation du contexte (sans bloquer le TTFT sur un résumé).
         5. Routage via ProviderRouter avec fallback transparent.
         6. Émission des tokens en Server-Sent Events (SSE).
         7. Persistance du message assistant avec le modèle réellement exécuté.
         """
+        t1_req_start = time.perf_counter()
         user_id = user.id
-        entitlement = QuotaService.get_user_entitlement(user_id)
-        user_plan = entitlement["plan"]
+        if prefetched_plan:
+            user_plan = prefetched_plan
+        else:
+            entitlement = QuotaService.get_user_entitlement(user_id)
+            user_plan = entitlement["plan"]
         effective_model = PlanEngine.resolve_effective_model(request.model, user_plan)
 
         # 1. Résolution ou création de conversation
@@ -155,6 +160,8 @@ class ChatService:
         executed_provider = "gemini"
         executed_model = effective_model
         fallback_used = False
+        t3_gemini_start = time.perf_counter()
+        t4_first_token: Optional[float] = None
 
         try:
             # 4. Exécution du streaming via le SD AI GATEWAY
@@ -178,6 +185,8 @@ class ChatService:
                 elif ev_type == "token":
                     chunk = event.get("content", "")
                     if chunk:
+                        if t4_first_token is None:
+                            t4_first_token = time.perf_counter()
                         accumulated_response.append(chunk)
                         sse_msg = {
                             "token": chunk,
@@ -201,6 +210,8 @@ class ChatService:
                 "error": True
             }
             yield f"data: {json.dumps(err_event, ensure_ascii=False)}\n\n"
+
+        t7_gen_end = time.perf_counter()
 
         # 5. Titre définitif
         final_title = conv.get("title")
@@ -228,8 +239,15 @@ class ChatService:
         except Exception as save_err:
             logger.error("Erreur persistance réponse assistant: %s", save_err)
 
-        # 7. Événement final signalant la fin du streaming avec message_id
+        t8_save_end = time.perf_counter()
+
+        # 7. Événement final signalant la fin du streaming avec message_id et métriques techniques
         duration_ms = int((time.time() - start_time) * 1000)
+        backend_pre_ms = int((t3_gemini_start - t1_req_start) * 1000)
+        ai_ttft_ms = int((t4_first_token - t3_gemini_start) * 1000) if t4_first_token else None
+        backend_ttft_ms = int((t4_first_token - t1_req_start) * 1000) if t4_first_token else None
+        save_ms = int((t8_save_end - t7_gen_end) * 1000)
+        total_ms = int((t8_save_end - t1_req_start) * 1000)
         status_str = "error" if any("[Erreur" in r for r in accumulated_response) else "success"
         logger.info(
             "[SD_CHAT_REQ_END] req_id=%s conv_id=%s model=%s provider=%s duration_ms=%d tokens=%d fallback=%s status=%s",
@@ -242,6 +260,15 @@ class ChatService:
             fallback_used,
             status_str,
         )
+        logger.info(
+            "[SD_PERF_METRICS] req_id=%s pre_gemini_ms=%d ai_ttft_ms=%s backend_ttft_ms=%s save_ms=%d total_ms=%d",
+            request_id,
+            backend_pre_ms,
+            ai_ttft_ms if ai_ttft_ms is not None else -1,
+            backend_ttft_ms if backend_ttft_ms is not None else -1,
+            save_ms,
+            total_ms,
+        )
 
         final_event = {
             "token": "",
@@ -253,6 +280,13 @@ class ChatService:
             "model": executed_model,
             "provider": executed_provider,
             "fallback_used": fallback_used,
+            "perf": {
+                "backend_pre_ms": backend_pre_ms,
+                "ai_ttft_ms": ai_ttft_ms,
+                "backend_ttft_ms": backend_ttft_ms,
+                "save_ms": save_ms,
+                "total_ms": total_ms,
+            },
         }
         yield f"data: {json.dumps(final_event, ensure_ascii=False)}\n\n"
 

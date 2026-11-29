@@ -1,3 +1,4 @@
+import asyncio
 import time
 import uuid
 import logging
@@ -226,26 +227,6 @@ class ProviderRouter:
                 p_tok = len(str(messages)) // 4
                 c_tok = attempt_tokens_output
 
-                # Enregistrement de la tentative réussie
-                self._record_metrics_safe(
-                    conversation_id=conversation_id,
-                    user_id=user_id,
-                    user_tier=user_plan,
-                    provider=p_name,
-                    model=m_name,
-                    prompt_tokens=p_tok,
-                    completion_tokens=c_tok,
-                    latency_ms=attempt_duration_ms,
-                    ttft_ms=ttft_ms,
-                    status="success",
-                    error_message=None,
-                    request_id=request_id,
-                    attempt_number=attempt_number,
-                    is_fallback=is_fallback,
-                    fallback_reason=previous_fallback_reason,
-                    http_status_code=200,
-                )
-
                 total_duration_ms = int((time.time() - start_time) * 1000)
                 yield {
                     "type": "done",
@@ -260,6 +241,49 @@ class ProviderRouter:
                     "latency_ms": total_duration_ms,
                     "ttft_ms": ttft_ms,
                 }
+
+                # Enregistrement asynchrone non-bloquant de la tentative réussie
+                try:
+                    asyncio.create_task(
+                        asyncio.to_thread(
+                            self._record_metrics_safe,
+                            conversation_id=conversation_id,
+                            user_id=user_id,
+                            user_tier=user_plan,
+                            provider=p_name,
+                            model=m_name,
+                            prompt_tokens=p_tok,
+                            completion_tokens=c_tok,
+                            latency_ms=attempt_duration_ms,
+                            ttft_ms=ttft_ms,
+                            status="success",
+                            error_message=None,
+                            request_id=request_id,
+                            attempt_number=attempt_number,
+                            is_fallback=is_fallback,
+                            fallback_reason=previous_fallback_reason,
+                            http_status_code=200,
+                        )
+                    )
+                except RuntimeError:
+                    self._record_metrics_safe(
+                        conversation_id=conversation_id,
+                        user_id=user_id,
+                        user_tier=user_plan,
+                        provider=p_name,
+                        model=m_name,
+                        prompt_tokens=p_tok,
+                        completion_tokens=c_tok,
+                        latency_ms=attempt_duration_ms,
+                        ttft_ms=ttft_ms,
+                        status="success",
+                        error_message=None,
+                        request_id=request_id,
+                        attempt_number=attempt_number,
+                        is_fallback=is_fallback,
+                        fallback_reason=previous_fallback_reason,
+                        http_status_code=200,
+                    )
                 break
 
             except Exception as exc:

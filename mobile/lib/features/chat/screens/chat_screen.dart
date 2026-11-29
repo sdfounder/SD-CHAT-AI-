@@ -61,6 +61,7 @@ class _ChatScreenState extends State<ChatScreen> {
     super.initState();
     SyncService.instance.initialize();
     SyncService.instance.addListener(_onSyncChanged);
+    _chatApi.warmupConnection();
     _checkBackendConnection();
     _loadUserQuota();
   }
@@ -103,17 +104,21 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
-  void _scrollToBottom({bool force = false}) {
+  void _scrollToBottom({bool force = false, bool immediate = false}) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_scrollController.hasClients) {
         final maxExtent = _scrollController.position.maxScrollExtent;
         final current = _scrollController.position.pixels;
         if (force || (maxExtent - current < 200)) {
-          _scrollController.animateTo(
-            maxExtent,
-            duration: const Duration(milliseconds: 140),
-            curve: Curves.easeOutCubic,
-          );
+          if (immediate) {
+            _scrollController.jumpTo(maxExtent);
+          } else {
+            _scrollController.animateTo(
+              maxExtent,
+              duration: const Duration(milliseconds: 140),
+              curve: Curves.easeOutCubic,
+            );
+          }
         }
       }
     });
@@ -234,6 +239,9 @@ class _ChatScreenState extends State<ChatScreen> {
         .where((id) => !id.startsWith('local-'))
         .toList();
 
+    final streamPerfWatch = Stopwatch()..start();
+    bool hasRenderedFirstToken = false;
+
     _currentStreamHandle = _chatApi.streamChatMessage(
       conversationId: _currentConversation?.id,
       content: text,
@@ -256,11 +264,20 @@ class _ChatScreenState extends State<ChatScreen> {
       },
       onToken: (token) {
         assistantMessage.content += token;
+        if (!hasRenderedFirstToken) {
+          hasRenderedFirstToken = true;
+          if (mounted && _streamingContentNotifier != null) {
+            _streamingContentNotifier!.value = assistantMessage.content;
+            _scrollToBottom(immediate: true);
+            debugPrint('[SD_PERF_UI] T0->T6_first_render_ms=${streamPerfWatch.elapsedMilliseconds}');
+          }
+          return;
+        }
         if (_streamThrottleTimer == null || !_streamThrottleTimer!.isActive) {
-          _streamThrottleTimer = Timer(const Duration(milliseconds: 40), () {
+          _streamThrottleTimer = Timer(const Duration(milliseconds: 24), () {
             if (mounted && _streamingContentNotifier != null) {
               _streamingContentNotifier!.value = assistantMessage.content;
-              _scrollToBottom();
+              _scrollToBottom(immediate: true);
             }
           });
         }

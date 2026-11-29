@@ -20,9 +20,30 @@ class ChatApiService {
   final AuthService _auth = AuthService();
   late final SdApiHttpClient _apiClient = SdApiHttpClient(authService: _auth);
   final LocalDatabaseService _db = LocalDatabaseService.instance;
+  http.Client? _persistentStreamClient;
   bool _lastFetchHadError = false;
 
   bool get lastFetchHadError => _lastFetchHadError;
+
+  http.Client _getOrCreateStreamClient() {
+    return _persistentStreamClient ??= _apiClient.createRawClient();
+  }
+
+  void _resetStreamClient() {
+    _persistentStreamClient?.close();
+    _persistentStreamClient = null;
+  }
+
+  /// Pré-chauffe la connexion TLS/DNS et réveille le backend Preview en arrière-plan.
+  Future<void> warmupConnection() async {
+    try {
+      final client = _getOrCreateStreamClient();
+      final uri = Uri.parse('${AppConfig.apiBaseUrl}/v1/health');
+      await client.get(uri).timeout(const Duration(seconds: 10));
+    } catch (_) {
+      // Silencieux : ne jamais perturber l'expérience utilisateur
+    }
+  }
 
   Map<String, String> get _headers => _apiClient.buildHeaders(
         method: 'GET',
@@ -462,9 +483,11 @@ class ChatApiService {
     required void Function(String? messageId, String? title) onDone,
     required void Function(String error) onError,
   }) {
-    final client = _apiClient.createRawClient();
-    final handle = ChatStreamHandle(client);
+    final client = _getOrCreateStreamClient();
+    final handle = ChatStreamHandle(client, onForceClose: _resetStreamClient);
     final userId = _auth.currentUserId ?? '';
+    final Stopwatch perfWatch = Stopwatch()..start();
+    bool firstTokenLogged = false;
 
     // Enregistrement local du message utilisateur immédiatement
     final userMessageId = editMessageId ?? 'user-${DateTime.now().millisecondsSinceEpoch}';
@@ -573,73 +596,92 @@ class ChatApiService {
         String accumulatedContent = '';
         String? activeConvId = conversationId;
 
-        await for (final chunk in streamedResponse.stream.transform(utf8.decoder)) {
-          if (handle.isCancelled) break;
-          buffer += chunk;
-          while (buffer.contains('\n\n')) {
-            final eventEnd = buffer.indexOf('\n\n');
-            final eventString = buffer.substring(0, eventEnd).trim();
-            buffer = buffer.substring(eventEnd + 2);
+        final completer = Completer<void>();
+        final streamSub = streamedResponse.stream.transform(utf8.decoder).listen(
+          (chunk) {
+            if (handle.isCancelled) return;
+            buffer += chunk;
+            while (buffer.contains('\n\n')) {
+              final eventEnd = buffer.indexOf('\n\n');
+              final eventString = buffer.substring(0, eventEnd).trim();
+              buffer = buffer.substring(eventEnd + 2);
 
-            if (eventString.startsWith('data: ')) {
-              final jsonStr = eventString.substring(6).trim();
-              if (jsonStr.isEmpty) continue;
+              if (eventString.startsWith('data: ')) {
+                final jsonStr = eventString.substring(6).trim();
+                if (jsonStr.isEmpty) continue;
 
-              try {
-                final data = jsonDecode(jsonStr) as Map<String, dynamic>;
-                final String? convId = data['conversation_id'] as String?;
-                final String? title = data['title'] as String?;
-                final String token = data['token'] as String? ?? '';
-                final bool isDone = data['done'] as bool? ?? false;
-                final String? messageId = data['message_id'] as String?;
+                try {
+                  final data = jsonDecode(jsonStr) as Map<String, dynamic>;
+                  final String? convId = data['conversation_id'] as String?;
+                  final String? title = data['title'] as String?;
+                  final String token = data['token'] as String? ?? '';
+                  final bool isDone = data['done'] as bool? ?? false;
+                  final String? messageId = data['message_id'] as String?;
 
-                if (convId != null) {
-                  activeConvId = convId;
-                  onInit(convId, title);
+                  if (convId != null) {
+                    activeConvId = convId;
+                    onInit(convId, title);
 
-                  // Si c'est une nouvelle conversation, s'assurer que le message utilisateur a le bon convId
-                  if (userId.isNotEmpty && (conversationId == null || conversationId.isEmpty)) {
-                    final updatedUserMsg = ChatMessage(
-                      id: userMessageId,
-                      conversationId: convId,
-                      userId: userId,
-                      role: MessageRole.user,
-                      content: content,
-                      createdAt: userMsg.createdAt,
-                      attachments: attachments,
-                    );
-                    _db.saveLocalMessage(updatedUserMsg, userId);
+                    // Si c'est une nouvelle conversation, s'assurer que le message utilisateur a le bon convId
+                    if (userId.isNotEmpty && (conversationId == null || conversationId.isEmpty)) {
+                      final updatedUserMsg = ChatMessage(
+                        id: userMessageId,
+                        conversationId: convId,
+                        userId: userId,
+                        role: MessageRole.user,
+                        content: content,
+                        createdAt: userMsg.createdAt,
+                        attachments: attachments,
+                      );
+                      _db.saveLocalMessage(updatedUserMsg, userId);
+                    }
                   }
-                }
 
-                if (token.isNotEmpty && !handle.isCancelled) {
-                  accumulatedContent += token;
-                  onToken(token);
-                }
-
-                if (isDone) {
-                  // Sauvegarder le message de l'assistant localement
-                  if (userId.isNotEmpty && activeConvId != null) {
-                    final assistantMsg = ChatMessage(
-                      id: messageId ?? 'asst-${DateTime.now().millisecondsSinceEpoch}',
-                      conversationId: activeConvId,
-                      userId: userId,
-                      role: MessageRole.assistant,
-                      content: accumulatedContent,
-                      createdAt: DateTime.now(),
-                    );
-                    await _db.saveLocalMessage(assistantMsg, userId);
+                  if (token.isNotEmpty && !handle.isCancelled) {
+                    if (!firstTokenLogged) {
+                      firstTokenLogged = true;
+                      debugPrint('[SD_PERF_FLUTTER] T0->T5_ttft_ms=${perfWatch.elapsedMilliseconds}');
+                    }
+                    accumulatedContent += token;
+                    onToken(token);
                   }
-                  onDone(messageId, title);
+
+                  if (isDone) {
+                    debugPrint('[SD_PERF_FLUTTER] T0->T7_total_ms=${perfWatch.elapsedMilliseconds}');
+                    // Sauvegarder le message de l'assistant localement en parallèle pour ne pas retarder onDone
+                    final resolvedConvId = activeConvId;
+                    if (userId.isNotEmpty && resolvedConvId != null) {
+                      final assistantMsg = ChatMessage(
+                        id: messageId ?? 'asst-${DateTime.now().millisecondsSinceEpoch}',
+                        conversationId: resolvedConvId,
+                        userId: userId,
+                        role: MessageRole.assistant,
+                        content: accumulatedContent,
+                        createdAt: DateTime.now(),
+                      );
+                      unawaited(_db.saveLocalMessage(assistantMsg, userId));
+                    }
+                    onDone(messageId, title);
+                  }
+                } catch (e) {
+                  debugPrint('Error parsing SSE event: $e');
                 }
-              } catch (e) {
-                debugPrint('Error parsing SSE event: $e');
               }
             }
-          }
-        }
+          },
+          onError: (Object err) {
+            if (!completer.isCompleted) completer.completeError(err);
+          },
+          onDone: () {
+            if (!completer.isCompleted) completer.complete();
+          },
+          cancelOnError: true,
+        );
+        handle.attachSubscription(streamSub);
+        await completer.future;
       } catch (e) {
         if (!handle.isCancelled) {
+          _resetStreamClient();
           final hasInternet = await SyncService.instance.checkRealInternet();
           if (!hasInternet) {
             onError('Hors ligne : aucune connexion Internet active. Votre message est conservé localement.');
@@ -659,7 +701,7 @@ class ChatApiService {
           }
         }
       } finally {
-        client.close();
+        handle.markFinished();
       }
     }();
 
@@ -670,14 +712,37 @@ class ChatApiService {
 /// Handle permettant d'annuler ou d'arrêter une génération SSE en cours
 class ChatStreamHandle {
   final http.Client _client;
+  final VoidCallback? onForceClose;
+  StreamSubscription<String>? _subscription;
   bool _isCancelled = false;
+  bool _isFinished = false;
 
-  ChatStreamHandle(this._client);
+  ChatStreamHandle(this._client, {this.onForceClose});
 
   bool get isCancelled => _isCancelled;
 
+  void attachSubscription(StreamSubscription<String> sub) {
+    if (_isCancelled) {
+      sub.cancel();
+    } else {
+      _subscription = sub;
+    }
+  }
+
+  void markFinished() {
+    _isFinished = true;
+    _subscription = null;
+  }
+
   void cancel() {
     _isCancelled = true;
-    _client.close();
+    if (_subscription != null) {
+      unawaited(_subscription!.cancel());
+      _subscription = null;
+    } else if (!_isFinished) {
+      // Annulé pendant la phase d'attente des headers HTTP : fermer et réinitialiser le client
+      _client.close();
+      onForceClose?.call();
+    }
   }
 }

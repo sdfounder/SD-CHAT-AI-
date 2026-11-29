@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from typing import List, Dict, Any, Optional
 from app.repositories.chat_repository import ChatRepository
@@ -155,22 +156,28 @@ class ContextService:
 
         current_summary = existing_summary
         if needs_new_summary and last_older_id:
-            try:
-                new_sum = await ContextService._generate_summary_for_messages(
-                    messages=older_messages,
-                    existing_summary=existing_summary,
-                    ai_provider=ai_provider,
-                )
-                if new_sum:
-                    current_summary = new_sum
-                    ChatRepository.update_context_summary(
-                        conversation_id=conversation_id,
-                        user_id=user_id,
-                        context_summary=new_sum,
-                        summary_until_message_id=last_older_id,
+            # Ne jamais bloquer le TTFT sur un appel LLM de résumé : exécuter en arrière-plan
+            async def _refresh_summary_in_background() -> None:
+                try:
+                    new_sum = await ContextService._generate_summary_for_messages(
+                        messages=older_messages,
+                        existing_summary=existing_summary,
+                        ai_provider=ai_provider,
                     )
-            except Exception as ex:
-                logger.debug("Mise à jour résumé de contexte: %s", ex)
+                    if new_sum:
+                        ChatRepository.update_context_summary(
+                            conversation_id=conversation_id,
+                            user_id=user_id,
+                            context_summary=new_sum,
+                            summary_until_message_id=last_older_id,
+                        )
+                except Exception as ex:
+                    logger.debug("Mise à jour résumé de contexte (bg): %s", ex)
+
+            try:
+                asyncio.create_task(_refresh_summary_in_background())
+            except RuntimeError:
+                pass
 
         # 5. Assemblage du contexte final
         final_context: List[Dict[str, str]] = []
@@ -188,6 +195,10 @@ class ContextService:
                 "role": "assistant",
                 "content": "J'ai bien en mémoire le contexte des échanges précédents de cette discussion. Je continue avec précision.",
             })
+        elif older_messages:
+            # Si aucun résumé n'est encore prêt, inclure les derniers échanges anciens sans bloquer
+            for msg in older_messages[-4:]:
+                final_context.append(ContextService._format_single_message(msg))
 
         # Ajouter ensuite la fenêtre glissante des messages récents intégraux
         for msg in recent_messages:

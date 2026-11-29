@@ -166,45 +166,77 @@ class QuotaService:
     @staticmethod
     def check_and_consume_message_quota(user_id: str) -> QuotaStatusResponse:
         """
-        Vérifie atomiquement le quota de messages.
+        Vérifie et consomme atomiquement le quota de messages dans une transaction unique.
         Si le quota est dépassé -> lève une exception HTTP 429 Too Many Requests.
         Sinon -> incrémente messages_sent et retourne le nouveau statut de quota.
         """
-        status_info = QuotaService.get_quota_status(user_id)
+        ChatRepository.ensure_user_profile(user_id)
+        entitlement = QuotaService.get_user_entitlement(user_id)
+        user_plan = entitlement["plan"]
+        limits = PlanEngine.get_plan_limits(user_plan)
 
-        if status_info.is_quota_exceeded:
-            logger.warning("Quota messages dépassé pour l'utilisateur %s (%s)", user_id, status_info.plan)
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail={
-                    "error_code": "QUOTA_EXCEEDED",
-                    "message": (
-                        f"Vous avez atteint votre quota journalier de {status_info.messages_limit} messages pour le plan {status_info.plan_name}. "
-                        "Vos messages seront réinitialisés à minuit UTC, ou passez à un plan supérieur SD (Premium, VIP ou Black Ultra)."
-                    ),
-                    "plan": status_info.plan,
-                    "plan_name": status_info.plan_name,
-                    "messages_limit": status_info.messages_limit,
-                    "messages_used": status_info.messages_used,
-                    "reset_at": status_info.reset_at.isoformat(),
-                }
-            )
+        messages_limit = limits["daily_messages_limit"]
+        attachments_limit = limits["daily_attachments_limit"]
 
-        # Incrémentation atomique du compteur de messages du jour
         with db_manager.connect() as conn:
+            rows = conn.run(
+                """
+                INSERT INTO public.chat_user_usage (user_id, period_start, messages_sent, tokens_used, attachments_count, created_at, updated_at)
+                VALUES (:uid, CURRENT_DATE, 0, 0, 0, NOW(), NOW())
+                ON CONFLICT (user_id, period_start) DO UPDATE SET updated_at = NOW()
+                RETURNING messages_sent, attachments_count
+                """,
+                uid=user_id,
+            )
+            messages_sent = int(rows[0][0])
+            attachments_count = int(rows[0][1])
+
+            if messages_sent >= messages_limit:
+                logger.warning("Quota messages dépassé pour l'utilisateur %s (%s)", user_id, user_plan)
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail={
+                        "error_code": "QUOTA_EXCEEDED",
+                        "message": (
+                            f"Vous avez atteint votre quota journalier de {messages_limit} messages pour le plan {limits['name']}. "
+                            "Vos messages seront réinitialisés à minuit UTC, ou passez à un plan supérieur SD (Premium, VIP ou Black Ultra)."
+                        ),
+                        "plan": user_plan,
+                        "plan_name": limits["name"],
+                        "messages_limit": messages_limit,
+                        "messages_used": messages_sent,
+                        "reset_at": QuotaService._calculate_next_reset_time().isoformat(),
+                    },
+                )
+
             conn.run(
                 """
                 UPDATE public.chat_user_usage
                 SET messages_sent = messages_sent + 1, updated_at = NOW()
                 WHERE user_id = :uid AND period_start = CURRENT_DATE
                 """,
-                uid=user_id
+                uid=user_id,
             )
 
-        status_info.messages_used += 1
-        status_info.messages_remaining = max(0, status_info.messages_limit - status_info.messages_used)
-        status_info.is_quota_exceeded = status_info.messages_used >= status_info.messages_limit
-        return status_info
+        messages_used = messages_sent + 1
+        allowed_models = [m["model_id"] for m in PlanEngine.get_allowed_models_list(user_plan)]
+
+        return QuotaStatusResponse(
+            user_id=user_id,
+            plan=user_plan,
+            is_premium=entitlement["is_premium"],
+            messages_limit=messages_limit,
+            messages_used=messages_used,
+            messages_remaining=max(0, messages_limit - messages_used),
+            attachments_limit=attachments_limit,
+            attachments_used=attachments_count,
+            attachments_remaining=max(0, attachments_limit - attachments_count),
+            is_quota_exceeded=messages_used >= messages_limit,
+            reset_at=QuotaService._calculate_next_reset_time(),
+            plan_name=limits["name"],
+            can_select_model=limits["can_select_model"],
+            allowed_models=allowed_models,
+        )
 
     @staticmethod
     def check_and_consume_attachment_quota(user_id: str) -> None:

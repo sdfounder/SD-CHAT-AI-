@@ -26,6 +26,25 @@ class GeminiProvider(BaseLLMProvider):
     ):
         self._api_key = api_key or settings.gemini_api_key
         self._model = model or settings.gemini_model or "gemini-3.8-flash"
+        # Pool de clients HTTP persistants indexés par event loop pour réutiliser TCP/TLS
+        self._loop_clients: Dict[int, httpx.AsyncClient] = {}
+
+    def _get_http_client(self, timeout: httpx.Timeout) -> httpx.AsyncClient:
+        """Retourne un AsyncClient persistant lié à la boucle asyncio courante."""
+        loop = asyncio.get_running_loop()
+        loop_id = id(loop)
+        client = self._loop_clients.get(loop_id)
+        if client is None or client.is_closed:
+            client = httpx.AsyncClient(
+                timeout=timeout,
+                limits=httpx.Limits(
+                    max_keepalive_connections=20,
+                    max_connections=50,
+                    keepalive_expiry=60.0,
+                ),
+            )
+            self._loop_clients[loop_id] = client
+        return client
 
     @property
     def provider_name(self) -> str:
@@ -124,129 +143,108 @@ class GeminiProvider(BaseLLMProvider):
 
             max_retries = 2
             model_success = False
+            client = self._get_http_client(timeout)
 
-            async with httpx.AsyncClient(timeout=timeout) as client:
-                for attempt in range(max_retries):
-                    try:
-                        async with client.stream("POST", url, headers=headers, json=payload) as response:
-                            if response.status_code in (503, 429) and attempt < max_retries - 1:
-                                wait_seconds = (attempt + 1) * 1.5
-                                logger.warning(
-                                    "Gemini API modèle %s surchargé (%s), tentative %s/%s dans %.1fs...",
-                                    current_model, response.status_code, attempt + 1, max_retries, wait_seconds
-                                )
-                                await asyncio.sleep(wait_seconds)
-                                continue
+            for attempt in range(max_retries):
+                try:
+                    async with client.stream("POST", url, headers=headers, json=payload) as response:
+                        if response.status_code in (503, 429) and attempt < max_retries - 1:
+                            wait_seconds = (attempt + 1) * 1.5
+                            logger.warning(
+                                "Gemini API modèle %s surchargé (%s), tentative %s/%s dans %.1fs...",
+                                current_model, response.status_code, attempt + 1, max_retries, wait_seconds
+                            )
+                            await asyncio.sleep(wait_seconds)
+                            continue
 
-                            if response.status_code in (429, 404, 503):
-                                clean_err = (await response.aread()).decode(errors="replace")[:200]
-                                logger.warning(
-                                    "Modèle %s indisponible (%s: %s). Bascule vers le modèle suivant...",
-                                    current_model, response.status_code, clean_err
-                                )
-                                last_error_msg = f"{response.status_code}: {clean_err}"
-                                break
+                        if response.status_code in (429, 404, 503):
+                            clean_err = (await response.aread()).decode(errors="replace")[:200]
+                            logger.warning(
+                                "Modèle %s indisponible (%s: %s). Bascule vers le modèle suivant...",
+                                current_model, response.status_code, clean_err
+                            )
+                            last_error_msg = f"{response.status_code}: {clean_err}"
+                            break
 
-                            if response.status_code != 200:
-                                err_content = (await response.aread()).decode(errors="replace")
-                                logger.error("Erreur Gemini %s: %s", response.status_code, err_content[:200])
-                                last_error_msg = f"{response.status_code}: {err_content[:200]}"
-                                break
+                        if response.status_code != 200:
+                            err_content = (await response.aread()).decode(errors="replace")
+                            logger.error("Erreur Gemini %s: %s", response.status_code, err_content[:200])
+                            last_error_msg = f"{response.status_code}: {err_content[:200]}"
+                            break
 
-                            # Flux SSE valide
-                            initial_buffer: List[str] = []
-                            buffer_flushed = False
-                            stream_finished_cleanly = False
-                            stream_had_error = False
+                        # Flux SSE valide — transmission immédiate sans buffering artificiel
+                        stream_finished_cleanly = False
+                        stream_had_error = False
 
-                            try:
-                                async for line in response.aiter_lines():
-                                    line_clean = line.strip()
-                                    if not line_clean:
+                        try:
+                            async for line in response.aiter_lines():
+                                line_clean = line.strip()
+                                if not line_clean:
+                                    continue
+
+                                if line_clean.startswith("data: "):
+                                    data_str = line_clean[6:].strip()
+                                    if not data_str:
                                         continue
+                                    try:
+                                        event_data = json.loads(data_str)
+                                        if "error" in event_data:
+                                            err_msg = event_data["error"].get("message", str(event_data["error"]))
+                                            logger.warning("Gemini SSE error dans data: %s", err_msg)
+                                            last_error_msg = f"SSE error: {err_msg}"
+                                            stream_had_error = True
+                                            break
 
-                                    if line_clean.startswith("data: "):
-                                        data_str = line_clean[6:].strip()
-                                        if not data_str:
-                                            continue
-                                        try:
-                                            event_data = json.loads(data_str)
-                                            if "error" in event_data:
-                                                err_msg = event_data["error"].get("message", str(event_data["error"]))
-                                                logger.warning("Gemini SSE error dans data: %s", err_msg)
-                                                last_error_msg = f"SSE error: {err_msg}"
-                                                stream_had_error = True
-                                                break
+                                        candidates = event_data.get("candidates", [])
+                                        if candidates:
+                                            cand = candidates[0]
+                                            parts = cand.get("content", {}).get("parts", [])
+                                            for part in parts:
+                                                text_chunk = part.get("text", "")
+                                                if text_chunk:
+                                                    yielded_any_to_consumer = True
+                                                    yield text_chunk
 
-                                            candidates = event_data.get("candidates", [])
-                                            if candidates:
-                                                cand = candidates[0]
-                                                parts = cand.get("content", {}).get("parts", [])
-                                                for part in parts:
-                                                    text_chunk = part.get("text", "")
-                                                    if text_chunk:
-                                                        if not buffer_flushed:
-                                                            initial_buffer.append(text_chunk)
-                                                            if sum(len(c) for c in initial_buffer) >= 40 or len(initial_buffer) >= 2:
-                                                                for b in initial_buffer:
-                                                                    yielded_any_to_consumer = True
-                                                                    yield b
-                                                                initial_buffer.clear()
-                                                                buffer_flushed = True
-                                                        else:
-                                                            yielded_any_to_consumer = True
-                                                            yield text_chunk
+                                            fr = cand.get("finishReason")
+                                            if fr in ("STOP", "MAX_TOKENS"):
+                                                stream_finished_cleanly = True
+                                    except json.JSONDecodeError:
+                                        logger.warning("Erreur décodage JSON SSE: %s", line_clean[:100])
 
-                                                fr = cand.get("finishReason")
-                                                if fr in ("STOP", "MAX_TOKENS"):
-                                                    stream_finished_cleanly = True
-                                        except json.JSONDecodeError:
-                                            logger.warning("Erreur décodage JSON SSE: %s", line_clean[:100])
+                                elif "error" in line_clean or line_clean.startswith("{"):
+                                    logger.warning("Erreur brute reçue dans le flux Gemini %s: %s", current_model, line_clean[:200])
+                                    last_error_msg = line_clean[:200]
+                                    stream_had_error = True
+                                    break
 
-                                    elif "error" in line_clean or line_clean.startswith("{"):
-                                        logger.warning("Erreur brute reçue dans le flux Gemini %s: %s", current_model, line_clean[:200])
-                                        last_error_msg = line_clean[:200]
-                                        stream_had_error = True
-                                        break
-
-                                # Si le stream s'est terminé sans avoir encore flushé le buffer
-                                if not buffer_flushed and initial_buffer and not stream_had_error:
-                                    for b in initial_buffer:
-                                        yielded_any_to_consumer = True
-                                        yield b
-                                    initial_buffer.clear()
-                                    buffer_flushed = True
-
-                                if (stream_finished_cleanly or not stream_had_error) and (yielded_any_to_consumer or buffer_flushed):
-                                    model_success = True
+                            if (stream_finished_cleanly or not stream_had_error) and yielded_any_to_consumer:
+                                model_success = True
+                                break
+                            else:
+                                logger.warning(
+                                    "Stream pour %s interrompu sans achèvement (cleanly=%s, had_error=%s).",
+                                    current_model, stream_finished_cleanly, stream_had_error
+                                )
+                                if not yielded_any_to_consumer:
                                     break
                                 else:
-                                    logger.warning(
-                                        "Stream pour %s interrompu sans achèvement (cleanly=%s, had_error=%s, buffered_len=%s).",
-                                        current_model, stream_finished_cleanly, stream_had_error, len(initial_buffer)
-                                    )
-                                    if not buffer_flushed:
-                                        initial_buffer.clear()
-                                        break
-                                    else:
-                                        raise RuntimeError(f"Flux {current_model} interrompu en cours de transmission: {last_error_msg}")
+                                    raise RuntimeError(f"Flux {current_model} interrompu en cours de transmission: {last_error_msg}")
 
-                            except (httpx.ReadError, httpx.RemoteProtocolError) as stream_err:
-                                logger.warning("Interruption réseau du flux pour %s: %s", current_model, stream_err)
-                                if not buffer_flushed:
-                                    initial_buffer.clear()
-                                    break
-                                raise RuntimeError(f"Interruption réseau du flux {current_model}: {stream_err}")
+                        except (httpx.ReadError, httpx.RemoteProtocolError) as stream_err:
+                            logger.warning("Interruption réseau du flux pour %s: %s", current_model, stream_err)
+                            if not yielded_any_to_consumer:
+                                break
+                            raise RuntimeError(f"Interruption réseau du flux {current_model}: {stream_err}")
 
-                    except httpx.RequestError as exc:
-                        if attempt < max_retries - 1:
-                            await asyncio.sleep(1.0)
-                            continue
-                        logger.warning("Erreur de requête Gemini %s: %s", current_model, exc)
-                        last_error_msg = str(exc)
+                except httpx.RequestError as exc:
+                    if attempt < max_retries - 1:
+                        await asyncio.sleep(1.0)
+                        continue
+                    logger.warning("Erreur de requête Gemini %s: %s", current_model, exc)
+                    last_error_msg = str(exc)
 
-                if model_success:
-                    return
+            if model_success:
+                return
 
         if not yielded_any_to_consumer:
             raise RuntimeError(f"Échec des modèles Gemini configurés. Dernière erreur: {last_error_msg}")

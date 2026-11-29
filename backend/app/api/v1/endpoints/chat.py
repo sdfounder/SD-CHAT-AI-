@@ -30,7 +30,7 @@ async def stream_chat_message(
     """
     # Contrôle du quota : nouveau message = consommation, régénération/édition = pas de double décompte
     if not request.edit_message_id:
-        QuotaService.check_and_consume_message_quota(current_user.id)
+        status_info = QuotaService.check_and_consume_message_quota(current_user.id)
     else:
         status_info = QuotaService.get_quota_status(current_user.id)
         if status_info.is_quota_exceeded:
@@ -45,10 +45,10 @@ async def stream_chat_message(
             )
 
     return StreamingResponse(
-        ChatService.stream_chat(current_user, request),
+        ChatService.stream_chat(current_user, request, prefetched_plan=status_info.plan),
         media_type="text/event-stream",
         headers={
-            "Cache-Control": "no-cache",
+            "Cache-Control": "no-cache, no-transform",
             "Connection": "keep-alive",
             "X-Accel-Buffering": "no",
         }
